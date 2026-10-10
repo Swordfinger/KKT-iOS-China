@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Workspace
+   version = "1.0">
+   <FileRef
+      location = "self:">
+   </FileRef>
+   <Group
+      location = "group:Documentation"
+      name = "Documentation">
+      <FileRef
+         location = "group:LOCATION_COVERAGE.md">
+      </FileRef>
+      <FileRef
+         location = "group:BAZI_VALIDATION.md">
+      </FileRef>
+      <FileRef
+         location = "group:TEST_PROFILES.md">
+      </FileRef>
+   </Group>
+   <Group
+      location = "group:MyApp"
+      name = "MyApp">
+      <FileRef
+         location = "group:BaziEngine.swift">
+      </FileRef>
+   </Group>
+</Workspace>
