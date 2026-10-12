@@ -1,4 +1,6 @@
--- PostgreSQL migration sketch 001. Review before applying to any environment.
+-- HISTORICAL ARCHITECTURE SKETCH. DO NOT RUN in the configured CloudBase environment.
+-- The active CloudBase schema is backend/cloudbase/001_profiles.sql (text auth.uid()).
+-- This older UUID/Apple design is retained only as a reference for future features.
 create type account_status as enum ('active', 'banned', 'deletion_pending');
 create type moderation_status as enum ('pending', 'approved', 'rejected');
 
@@ -89,4 +91,5 @@ create table reports (
 -- 2. Insert a message only when sender belongs to an active match and neither user blocks the other.
 -- 3. Recommendation queries exclude banned/incomplete/underage/blocked users and enforce both preferences.
 -- 4. Public APIs never select from private_birth_data. Admin reads require audited, least-privilege access.
+
 

@@ -31,6 +31,7 @@ struct ContentView: View {
         .preferredColorScheme(store.appearanceMode.preferredColorScheme)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: store.onboardingStep)
         .sensoryFeedback(.success, trigger: store.conversations.count)
+        .task { await store.restoreCloudSessionIfNeeded() }
         .alert(
             "知缘",
             isPresented: Binding(
@@ -58,6 +59,8 @@ private struct WelcomeView: View {
     @State private var threadProgress: CGFloat = 0
     @State private var contentVisible = false
     @State private var actionsVisible = false
+    @State private var username = ""
+    @State private var password = ""
 
     private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
 
@@ -84,32 +87,38 @@ private struct WelcomeView: View {
                 Spacer(minLength: 54)
 
                 VStack(spacing: 12) {
-                    Button {
-                        store.signInWithWeChat()
-                    } label: {
-                        Label("使用微信登录", systemImage: "message.fill")
-                    }
-                    .buttonStyle(PrimaryActionButtonStyle(theme: theme))
-                    .accessibilityHint("需要安装微信并完成开放平台配置")
-
-                    SignInWithAppleButton(.continue) { request in
-                        request.requestedScopes = [.fullName, .email]
-                    } onCompletion: { result in
-                        switch result {
-                        case .success:
-                            store.signInForDemo(provider: .apple)
-                        case .failure(let error):
-                            store.toastMessage = "Apple 登录未完成：\(error.localizedDescription)"
+                    TextField("用户名", text: $username)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(14)
+                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    SecureField("密码", text: $password)
+                        .textContentType(.password)
+                        .padding(14)
+                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    Button("登录") {
+                        let submittedPassword = password
+                        password = ""
+                        Task {
+                            _ = await store.signInWithAccount(
+                                username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+                                password: submittedPassword
+                            )
                         }
                     }
-                    .signInWithAppleButtonStyle(store.appearanceMode == .night ? .white : .black)
-                    .frame(height: 52)
-
+                    .buttonStyle(PrimaryActionButtonStyle(theme: theme))
+                    .disabled(username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+                    Text("使用已有账号登录。新账号暂由管理员创建。")
+                        .font(.footnote)
+                        .foregroundStyle(theme.secondaryText)
+                    #if DEBUG
                     Button("体验演示模式") {
                         store.signInForDemo()
                     }
                     .font(.subheadline.weight(.semibold))
                     .padding(.top, 4)
+                    #endif
                 }
                 .opacity(actionsVisible ? 1 : 0)
                 .offset(y: actionsVisible || reduceMotion ? 0 : 12)
@@ -118,6 +127,16 @@ private struct WelcomeView: View {
                 if store.isLoading {
                     ProgressView("正在安全登录…")
                         .padding(.top, 18)
+                }
+                if let message = store.networkError {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.top, 12)
+                    Button("重试恢复登录") {
+                        Task { await store.retryCloudSessionRestore() }
+                    }
+                    .disabled(store.isLoading)
                 }
 
                 Spacer(minLength: 36)
@@ -364,7 +383,12 @@ private struct BirthSetupView: View {
                         store.completeBirthSetup()
                     }
                     .buttonStyle(PrimaryActionButtonStyle(theme: theme))
+                    .disabled(store.isProfileSaving)
+                    if store.isProfileSaving {
+                        ProgressView("正在保存资料…")
+                    }
                 }
+                .disabled(store.isProfileSaving)
                 .padding(.horizontal, AppDesign.pagePadding)
                 .padding(.bottom, 32)
             }
@@ -374,6 +398,7 @@ private struct BirthSetupView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("返回") { store.onboardingStep = .profile }
+                        .disabled(store.isProfileSaving)
                 }
             }
         }
@@ -2050,12 +2075,12 @@ private struct AccountView: View {
                 }
 
                 Section("登录与账号连接") {
-                    LabeledContent("当前登录", value: store.authenticatedProvider == .weChat ? "微信" : "Apple 或演示账户")
-                    Button(store.isWeChatLinked ? "微信已绑定" : "连接微信账号") { store.linkWeChat() }
-                        .disabled(store.isWeChatLinked || store.isLoading)
-                    Text("绑定前会验证两个账户，不按昵称或头像自动合并。")
-                        .font(.caption)
-                        .foregroundStyle(theme.secondaryText)
+                    LabeledContent("当前登录", value: store.authenticationLabel)
+                    if store.isCloudAccount {
+                        Text("个人介绍和出生资料已连接云端。照片暂存于此设备。")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                    }
                 }
 
                 Section("隐私与安全") {
@@ -2083,11 +2108,12 @@ private struct AccountView: View {
 
                 Section("账户") {
                     Button("退出登录") {
-                        store.isSignedIn = false
-                        store.onboardingStep = .welcome
+                        store.signOut()
                     }
-                    Button("删除账户与关联数据", role: .destructive) {
-                        store.showDeleteConfirmation = true
+                    if !store.isCloudAccount {
+                        Button("删除演示账户与本地数据", role: .destructive) {
+                            store.showDeleteConfirmation = true
+                        }
                     }
                 }
             }
@@ -2319,3 +2345,4 @@ private struct PremiumTextFieldStyle: TextFieldStyle {
 #Preview {
     ContentView()
 }
+

@@ -35,6 +35,21 @@ final class AppStore {
     var pendingProfileUploads: [PendingProfileUpload] = []
     var isProfileSaving = false
 
+    @ObservationIgnored private let cloudClient: CloudBaseClient
+    @ObservationIgnored private var accountRevision = UUID()
+    @ObservationIgnored private var attemptedSessionRestore = false
+
+    var isCloudAccount: Bool { authenticatedProvider == .cloudBase }
+    var authenticationLabel: String {
+        switch authenticatedProvider {
+        case .cloudBase: "账号密码"
+        case .apple: "Apple"
+        case .weChat: "微信"
+        case .development: "演示账户"
+        case nil: "未登录"
+        }
+    }
+
     private let profileRepository = LocalProfileRepository()
     private let incomingLikeRepository = LocalIncomingLikeRepository()
 
@@ -72,7 +87,8 @@ final class AppStore {
     private let authenticationService: any AuthenticationService
     let aiInsightService: any AIInsightService
 
-    init() {
+    init(cloudClient: CloudBaseClient? = nil) {
+        self.cloudClient = cloudClient ?? CloudBaseClient()
         authenticationService = WeChatAuthenticationService(configuration: FeatureConfiguration.weChat)
         aiInsightService = DisabledAIInsightService()
         appearanceMode = AppearanceMode(
@@ -100,7 +116,8 @@ final class AppStore {
         restoreIncomingLikes()
     }
 
-    init(authenticationService: any AuthenticationService, aiInsightService: any AIInsightService) {
+    init(authenticationService: any AuthenticationService, aiInsightService: any AIInsightService, cloudClient: CloudBaseClient? = nil) {
+        self.cloudClient = cloudClient ?? CloudBaseClient()
         self.authenticationService = authenticationService
         self.aiInsightService = aiInsightService
         appearanceMode = AppearanceMode(
@@ -239,7 +256,7 @@ final class AppStore {
     }
 
     var canCompleteProfile: Bool {
-        !draft.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (1...40).contains(draft.nickname.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)
             && draft.cityID != nil
     }
 
@@ -261,14 +278,162 @@ final class AppStore {
     }
 
     func signInForDemo(provider: AuthenticationProvider = .development) {
+        #if DEBUG
+        guard !isLoading else { return }
+        accountRevision = UUID()
+        let revision = accountRevision
         isLoading = true
         networkError = nil
         Task {
-            try? await Task.sleep(for: .milliseconds(250))
+            await cloudClient.signOut()
+            guard accountRevision == revision else { return }
+            clearAccountPresentation()
+            currentUserID = "demo-user"
+            demoMode = true
+            candidates = Candidate.demoCandidates
+            discoverHasMore = true
+            incomingLikesHasMore = true
+            restoreBlocks()
+            restorePublicProfile()
+            restoreIncomingLikes()
             isLoading = false
             isSignedIn = true
             authenticatedProvider = provider
             onboardingStep = .profile
+        }
+        #else
+        toastMessage = "演示模式仅在开发构建中提供"
+        #endif
+    }
+
+    func signInWithAccount(username: String, password: String) async -> Bool {
+        guard !isLoading else { return false }
+        accountRevision = UUID()
+        let revision = accountRevision
+        isLoading = true
+        networkError = nil
+        defer { if accountRevision == revision { isLoading = false } }
+        do {
+            let session = try await cloudClient.signIn(username: username, password: password)
+            guard accountRevision == revision else { return false }
+            try await presentCloudAccount(userID: session.userID, revision: revision)
+            return accountRevision == revision && isSignedIn
+        } catch {
+            guard accountRevision == revision else { return false }
+            handleCloudFailure(error, message: error.localizedDescription)
+            return false
+        }
+    }
+
+    func restoreCloudSessionIfNeeded() async {
+        guard !attemptedSessionRestore, !isSignedIn, !isLoading else { return }
+        attemptedSessionRestore = true
+        accountRevision = UUID()
+        let revision = accountRevision
+        isLoading = true
+        defer { if accountRevision == revision { isLoading = false } }
+        do {
+            if let session = try await cloudClient.restoreSession() {
+                guard accountRevision == revision else { return }
+                try await presentCloudAccount(userID: session.userID, revision: revision)
+            }
+        } catch {
+            guard accountRevision == revision else { return }
+            handleCloudFailure(error, message: "未能恢复登录：\(error.localizedDescription)")
+        }
+    }
+
+    func retryCloudSessionRestore() async {
+        attemptedSessionRestore = false
+        await restoreCloudSessionIfNeeded()
+    }
+
+    private func presentCloudAccount(userID: String, revision: UUID) async throws {
+        clearAccountPresentation()
+        currentUserID = userID
+        demoMode = false
+        let loaded = try await CloudBaseProfileRepository(client: cloudClient).loadCurrentProfile()
+        guard accountRevision == revision, cloudClient.currentSession?.userID == userID else { return }
+        if let loaded {
+            draft = loaded.draft
+            if loaded.hasPublicProfile && loaded.hasBirthData && canCompleteProfile {
+                culturalProfile = try BaziEngine.calculate(draft: draft).profile
+                onboardingStep = .complete
+            } else {
+                onboardingStep = .profile
+            }
+        } else {
+            onboardingStep = .profile
+        }
+        // CloudBase is authoritative for text; photos remain scoped to this device/account.
+        publicProfile = (try? profileRepository.load(ownerUserID: userID)) ?? .empty
+        publicProfile.introduction = draft.introduction
+        restoreBlocks()
+        authenticatedProvider = .cloudBase
+        isSignedIn = true
+        selectedTab = .account
+    }
+
+    private func handleCloudFailure(_ error: Error, message: String) {
+        if (error as? CloudBaseError) == .sessionExpired || (isCloudAccount && cloudClient.currentSession == nil) {
+            clearAccountPresentation()
+            currentUserID = "signed-out"
+            isLoading = false
+            networkError = "登录已过期，请重新登录。"
+        } else if isSignedIn {
+            toastMessage = message
+        } else {
+            networkError = message
+        }
+    }
+
+    private func clearAccountPresentation() {
+        isSignedIn = false
+        authenticatedProvider = nil
+        onboardingStep = .welcome
+        draft = UserDraft()
+        culturalProfile = .pending
+        publicProfile = .empty
+        pendingProfileUploads = []
+        conversations = []
+        candidates = []
+        incomingLikeRecords = []
+        blockedCandidateIDs = []
+        blockedByCandidateIDs = []
+        pendingBlockCandidateIDs = []
+        viewedCandidateIDs = []
+        deckDismissedCandidateIDs = []
+        unavailableCandidateIDs = []
+        browsingCityID = nil
+        cityBrowserPresented = false
+        locationSearch = ""
+        timeZoneSearch = ""
+        selectedMatchCandidateID = nil
+        isWeChatLinked = false
+        isProfileSaving = false
+        discoverPage = 1
+        discoverIsLoading = false
+        discoverError = nil
+        discoverHasMore = false
+        recommendationActionError = nil
+        simulatedRecommendationFailureIDs = []
+        incomingLikesPage = 1
+        incomingLikesIsLoading = false
+        incomingLikesError = nil
+        incomingLikesHasMore = false
+        networkError = nil
+        toastMessage = nil
+    }
+
+    func signOut() {
+        accountRevision = UUID()
+        clearAccountPresentation()
+        currentUserID = "signed-out"
+        isLoading = true
+        let revision = accountRevision
+        Task {
+            await cloudClient.signOut()
+            if accountRevision == revision { isLoading = false }
         }
     }
 
@@ -301,7 +466,8 @@ final class AppStore {
     private func handleAuthentication(_ outcome: AuthenticationOutcome) {
         switch outcome {
         case .authenticated(let provider):
-            signInForDemo(provider: provider)
+            // An SDK authorization is not a CloudBase session; never turn it into a demo login.
+            toastMessage = "\(provider == .weChat ? "微信" : "第三方")登录尚未接入账号验证"
         case .cancelled:
             toastMessage = "已取消微信登录"
         case .unavailable(let message), .failed(let message):
@@ -318,22 +484,46 @@ final class AppStore {
     }
 
     func completeBirthSetup() {
+        guard !isProfileSaving else { return }
         guard canCompleteBirth else {
             toastMessage = isAdult ? "请选择出生城市并确认有效时区" : "知缘仅向年满 18 岁的用户开放"
             return
         }
         captureBirthWallTimeFromUI()
         do {
-            culturalProfile = try BaziEngine.calculate(draft: draft).profile
-            onboardingStep = .complete
-            selectedTab = .discover
+            let calculated = try BaziEngine.calculate(draft: draft).profile
+            if isCloudAccount {
+                let savedDraft = draft
+                let revision = accountRevision
+                let userID = currentUserID
+                isProfileSaving = true
+                Task {
+                    defer { if accountRevision == revision { isProfileSaving = false } }
+                    do {
+                        try await CloudBaseProfileRepository(client: cloudClient).save(draft: savedDraft)
+                        guard accountRevision == revision, currentUserID == userID, isCloudAccount else { return }
+                        publicProfile.introduction = savedDraft.introduction
+                        culturalProfile = calculated
+                        onboardingStep = .complete
+                        selectedTab = .account
+                    } catch {
+                        guard accountRevision == revision else { return }
+                        handleCloudFailure(error, message: "资料未完整保存，请重试：\(error.localizedDescription)")
+                    }
+                }
+            } else {
+                culturalProfile = calculated
+                onboardingStep = .complete
+                selectedTab = .discover
+            }
         } catch {
             toastMessage = error.localizedDescription
         }
     }
 
     private func captureBirthWallTimeFromUI() {
-        let calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
         let date = calendar.dateComponents([.year, .month, .day], from: draft.birthDate)
         let time = calendar.dateComponents([.hour, .minute, .second], from: draft.birthTime)
         draft.birthYear = date.year
@@ -396,6 +586,11 @@ final class AppStore {
     }
 
     func refreshIncomingLikes() async {
+        guard demoMode else {
+            incomingLikeRecords = []
+            incomingLikesHasMore = false
+            return
+        }
         incomingLikesIsLoading = true
         incomingLikesError = nil
         await Task.yield()
@@ -759,6 +954,7 @@ final class AppStore {
 
     @discardableResult
     func saveIntroduction(_ text: String) -> Bool {
+        guard !isCloudAccount else { return false }
         isProfileSaving = true
         defer { isProfileSaving = false }
         do {
@@ -772,6 +968,28 @@ final class AppStore {
             return true
         } catch {
             toastMessage = "保存失败：\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func saveIntroductionToAccount(_ text: String) async -> Bool {
+        guard isCloudAccount else { return saveIntroduction(text) }
+        guard !isProfileSaving else { return false }
+        let revision = accountRevision
+        let userID = currentUserID
+        isProfileSaving = true
+        defer { if accountRevision == revision { isProfileSaving = false } }
+        do {
+            try await CloudBaseProfileRepository(client: cloudClient).saveIntroduction(text)
+            guard accountRevision == revision, currentUserID == userID, isCloudAccount else { return false }
+            let savedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            publicProfile.introduction = savedText
+            draft.introduction = savedText
+            toastMessage = "个人介绍已保存"
+            return true
+        } catch {
+            guard accountRevision == revision else { return false }
+            handleCloudFailure(error, message: "保存失败：\(error.localizedDescription)")
             return false
         }
     }
@@ -803,6 +1021,10 @@ final class AppStore {
     }
 
     func deleteAccount() {
+        guard !isCloudAccount else {
+            toastMessage = "账号注销功能尚未开放，请联系支持人员处理"
+            return
+        }
         try? profileRepository.deleteAll(ownerUserID: currentUserID)
         publicProfile = .empty
         pendingProfileUploads = []
@@ -863,3 +1085,4 @@ final class AppStore {
         #endif
     }
 }
+

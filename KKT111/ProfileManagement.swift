@@ -522,7 +522,9 @@ struct EditPublicProfileView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {
-                    if store.saveIntroduction(introduction) { dismiss() }
+                    Task {
+                        if await store.saveIntroductionToAccount(introduction) { dismiss() }
+                    }
                 }
                 .disabled(!hasChanges || !isValid || store.isProfileSaving)
             }
@@ -578,3 +580,4 @@ struct MyPublicProfileView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 }
+
