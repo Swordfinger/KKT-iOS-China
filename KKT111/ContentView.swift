@@ -785,8 +785,11 @@ private struct DestinyHeader: View {
 
     var body: some View {
         ZStack {
-            BrandMark(color: theme.cultural)
-                .frame(width: 44, height: 44)
+            Image("KKTWordmark")
+                .resizable()
+                .renderingMode(.original)
+                .scaledToFit()
+                .frame(width: 96)
                 .accessibilityLabel("KKT")
 
             HStack {
@@ -802,12 +805,13 @@ private struct DestinyHeader: View {
                 NavigationLink {
                     FeaturedUsersView(theme: theme)
                 } label: {
-                    Text("Featured Users")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 4)
-                        .frame(minHeight: 44)
+                    Image(systemName: "crown")
+                        .font(.body.weight(.semibold))
                 }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
                 .buttonStyle(.plain)
+                .accessibilityLabel("Featured Users")
             }
         }
         .frame(maxWidth: .infinity, minHeight: 44)
