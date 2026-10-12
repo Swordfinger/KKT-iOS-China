@@ -539,12 +539,29 @@ private struct MatchResultsView: View {
                 )
             } else {
                 GeometryReader { proxy in
+                    let cardSize = CGSize(
+                        width: max(
+                            0,
+                            proxy.size.width
+                                - proxy.safeAreaInsets.leading
+                                - proxy.safeAreaInsets.trailing
+                                - 20
+                        ),
+                        height: max(
+                            0,
+                            proxy.size.height
+                                - proxy.safeAreaInsets.top
+                                - proxy.safeAreaInsets.bottom
+                                - 36
+                        )
+                    )
+
                     ZStack {
                         ForEach(deckItems.reversed()) { item in
                             MatchProfileCard(
                                 store: store,
                                 candidate: item.candidate,
-                                availableHeight: proxy.size.height,
+                                cardSize: cardSize,
                                 onPass: { commit(.pass, candidate: item.candidate, viewportWidth: proxy.size.width) },
                                 onLike: { commit(.like, candidate: item.candidate, viewportWidth: proxy.size.width) }
                             )
@@ -560,18 +577,16 @@ private struct MatchResultsView: View {
                             .gesture(item.depth == 0 ? dragGesture(for: item.candidate, viewportWidth: proxy.size.width) : nil)
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     .accessibilityLabel("缘分推荐卡片组")
                     .accessibilityHint("向右轻扫喜欢，向左轻扫略过；轻点姓名查看完整资料")
                 }
-                .overlay(alignment: .bottom) {
-                    theme.elevated
-                        .frame(height: 92)
-                        .ignoresSafeArea(edges: .bottom)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                .onAppear {
+                    resetSwipeState()
+                    settleActiveCard()
                 }
-                .onAppear { settleActiveCard() }
                 .onChange(of: store.deckCandidates.first?.id) { _, _ in
+                    resetSwipeState()
                     settleActiveCard()
                 }
             }
@@ -592,8 +607,10 @@ private struct MatchResultsView: View {
                 let projectedWidth = value.predictedEndTranslation.width
                 let accepted = abs(value.translation.width) >= 105 || abs(projectedWidth) >= 180
                 guard horizontalIntent, accepted else {
-                    withAnimation(.spring(duration: 0.3, bounce: 0.22)) { dragOffset = .zero }
-                    draggingCandidateID = nil
+                    withAnimation(.spring(duration: 0.3, bounce: 0.22)) {
+                        dragOffset = .zero
+                        draggingCandidateID = nil
+                    }
                     return
                 }
                 commit(value.translation.width > 0 ? .like : .pass, candidate: candidate, viewportWidth: viewportWidth)
@@ -624,8 +641,10 @@ private struct MatchResultsView: View {
                 isTransitioning = false
                 settleActiveCard()
             } else {
-                withAnimation(.spring(duration: 0.32, bounce: 0.2)) { dragOffset = .zero }
-                draggingCandidateID = nil
+                withAnimation(.spring(duration: 0.32, bounce: 0.2)) {
+                    dragOffset = .zero
+                    draggingCandidateID = nil
+                }
                 isTransitioning = false
                 store.toastMessage = store.recommendationActionError ?? "操作未保存，请重试"
             }
@@ -639,6 +658,11 @@ private struct MatchResultsView: View {
             store.loadNextDiscoverPage()
         }
     }
+
+    private func resetSwipeState() {
+        dragOffset = .zero
+        draggingCandidateID = nil
+    }
 }
 
 private struct MatchDeckItem: Identifiable {
@@ -649,11 +673,9 @@ private struct MatchDeckItem: Identifiable {
 }
 
 private struct MatchProfileCard: View {
-    private static let tabBarClearance: CGFloat = 92
-
     let store: AppStore
     let candidate: Candidate
-    let availableHeight: CGFloat
+    let cardSize: CGSize
     let onPass: () -> Void
     let onLike: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -667,9 +689,6 @@ private struct MatchProfileCard: View {
     }
     private var heightLabel: String? {
         candidate.heightCentimeters.map { "\($0) cm" }
-    }
-    private var usableHeight: CGFloat {
-        max(560, availableHeight - Self.tabBarClearance)
     }
     var body: some View {
         ZStack {
@@ -701,10 +720,13 @@ private struct MatchProfileCard: View {
                             Text("\(candidate.name)，\(candidate.age)")
                                 .font(.title2.bold())
                                 .fixedSize(horizontal: false, vertical: true)
+                                .lineLimit(2)
+                                .layoutPriority(1)
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(.white.opacity(0.72))
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -719,6 +741,7 @@ private struct MatchProfileCard: View {
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.86))
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     MatchOverlayTags(
                         interests: candidate.interests,
@@ -741,18 +764,17 @@ private struct MatchProfileCard: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 16)
                 .padding(.bottom, dynamicTypeSize.isAccessibilitySize ? 12 : 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(width: cardSize.width, height: cardSize.height)
         }
+        .frame(width: cardSize.width, height: cardSize.height)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(theme.separator, lineWidth: 1)
         }
         .shadow(color: .black.opacity(store.appearanceMode == .night ? 0.2 : 0.07), radius: 12, y: 5)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 10)
-        .frame(height: usableHeight, alignment: .center)
-        .frame(maxHeight: .infinity, alignment: .center)
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "喜欢") { onLike() }
         .accessibilityAction(named: "略过") { onPass() }
