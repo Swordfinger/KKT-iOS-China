@@ -238,7 +238,12 @@ enum CloudBaseProfileMapping {
         }
         if let birth {
             let date = try parseDate(birth.localBirthDate)
-            let time = try birth.localBirthTime.map(parseTime)
+            let time: DateComponents?
+            if let savedTime = birth.localBirthTime {
+                time = try parseTime(savedTime)
+            } else {
+                time = nil
+            }
             guard birth.unknownBirthTime == (time == nil),
                   let basis = BaziTimeBasis(rawValue: birth.timeBasis), basis == .localCivil,
                   let rollover = BaziDayRolloverPolicy(rawValue: birth.dayRolloverPolicy),
