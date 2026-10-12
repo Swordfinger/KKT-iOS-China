@@ -9,11 +9,11 @@ enum BaziCalculationError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .invalidTimeZone: "所选出生地时区无效，请重新确认"
-        case .nonexistentLocalTime: "该当地时间因夏令时调整而不存在，请修改出生时间"
-        case .repeatedLocalTimeRequiresSelection: "该当地时间在夏令时结束时出现两次，请选择第一次或第二次"
-        case .invalidLunarDate: "农历日期或闰月标记无效，请重新确认"
-        case .unknownBirthTime: "出生时辰未知时不会计算时柱"
+        case .invalidTimeZone: String(localized: "The selected birth-place time zone is invalid. Confirm it and try again.", defaultValue: "所选出生地时区无效，请重新确认", comment: "Bazi input error")
+        case .nonexistentLocalTime: String(localized: "This local time doesn't exist because of daylight saving time. Change the birth time.", defaultValue: "该当地时间因夏令时调整而不存在，请修改出生时间", comment: "Bazi input error")
+        case .repeatedLocalTimeRequiresSelection: String(localized: "This local time occurs twice when daylight saving time ends. Select the first or second occurrence.", defaultValue: "该当地时间在夏令时结束时出现两次，请选择第一次或第二次", comment: "Bazi input error")
+        case .invalidLunarDate: String(localized: "The lunar date or leap-month setting is invalid. Confirm it and try again.", defaultValue: "农历日期或闰月标记无效，请重新确认", comment: "Bazi input error")
+        case .unknownBirthTime: String(localized: "The hour pillar isn't calculated when the birth time is unknown.", defaultValue: "出生时辰未知时不会计算时柱", comment: "Bazi input information")
         }
     }
 }
@@ -123,12 +123,12 @@ enum BaziEngine {
         eightChar.sect = policy.dayRollover.lunarSwiftSect
 
         var values: [(String, String, String)] = [
-            ("年柱", eightChar.year, eightChar.yearWuXing),
-            ("月柱", eightChar.month, eightChar.monthWuXing),
-            ("日柱", eightChar.day, eightChar.dayWuXing)
+            (String(localized: "Year Pillar", defaultValue: "年柱", comment: "Bazi pillar title"), eightChar.year, eightChar.yearWuXing),
+            (String(localized: "Month Pillar", defaultValue: "月柱", comment: "Bazi pillar title"), eightChar.month, eightChar.monthWuXing),
+            (String(localized: "Day Pillar", defaultValue: "日柱", comment: "Bazi pillar title"), eightChar.day, eightChar.dayWuXing)
         ]
         if !draft.unknownBirthTime {
-            values.append(("时柱", eightChar.time, eightChar.timeWuXing))
+            values.append((String(localized: "Hour Pillar", defaultValue: "时柱", comment: "Bazi pillar title"), eightChar.time, eightChar.timeWuXing))
         }
 
         let pillars = values.map {
@@ -161,8 +161,8 @@ enum BaziEngine {
             hourStemBasisDay: hourBasisDay
         )
         let summary = draft.unknownBirthTime
-            ? "本结果仅计算年、月、日三柱；未虚构出生时辰。"
-            : "四柱由固定版本历法引擎按出生地历史民用时间计算；文化解释不代表关系结果。"
+            ? String(localized: "This result calculates only the year, month, and day pillars; no birth hour was inferred.", defaultValue: "本结果仅计算年、月、日三柱；未虚构出生时辰。", comment: "Bazi calculation disclosure")
+            : String(localized: "The four pillars use a pinned calendar engine and the birth place's historical civil time. Cultural interpretations don't predict relationship outcomes.", defaultValue: "四柱由固定版本历法引擎按出生地历史民用时间计算；文化解释不代表关系结果。", comment: "Bazi calculation disclosure")
 
         return BaziCalculationResult(
             profile: CulturalProfile(

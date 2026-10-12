@@ -167,6 +167,7 @@
 			knownRegions = (
 				en,
 				Base,
+				"zh-Hans",
 			);
 			mainGroup = 000000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
@@ -362,6 +363,8 @@
 		000000000000000111000000 /* Debug configuration for PBXNativeTarget "KKT111" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 7QHPJT7WN3;
@@ -371,6 +374,9 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = KKT;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
+				INFOPLIST_KEY_NSCameraUsageDescription = "KKT 使用相机拍摄你的头像。照片仅在你确认后保存到个人资料。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "KKT 使用麦克风录制并发送语音消息。仅在你按住说话时录音。";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "KKT 使用语音识别将你选择的语音消息转换为文字。";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -402,6 +408,8 @@
 		000000000000000112000000 /* Release configuration for PBXNativeTarget "KKT111" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 7QHPJT7WN3;
@@ -411,6 +419,9 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = KKT;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
+				INFOPLIST_KEY_NSCameraUsageDescription = "KKT 使用相机拍摄你的头像。照片仅在你确认后保存到个人资料。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "KKT 使用麦克风录制并发送语音消息。仅在你按住说话时录音。";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "KKT 使用语音识别将你选择的语音消息转换为文字。";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;

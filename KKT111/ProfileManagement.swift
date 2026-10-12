@@ -2,6 +2,7 @@ import SwiftUI
 import PhotosUI
 import UIKit
 import CryptoKit
+import AVFoundation
 
 struct ManagedProfilePhoto: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
@@ -17,13 +18,14 @@ struct ManagedProfilePhoto: Identifiable, Codable, Equatable, Sendable {
 struct EditablePublicProfile: Codable, Equatable, Sendable {
     var introduction: String
     var photos: [ManagedProfilePhoto]
+    var avatar: ManagedProfilePhoto? = nil
 
-    static let empty = EditablePublicProfile(introduction: "", photos: [])
+    static let empty = EditablePublicProfile(introduction: "", photos: [], avatar: nil)
 }
 
 enum ProfileMediaConfiguration {
     static let introductionLimit = 500
-    static let maximumPhotoCount: Int? = nil
+    static let maximumPhotoCount = 5
     static let fullSizeMaximumDimension: CGFloat = 2560
     static let thumbnailMaximumDimension: CGFloat = 640
     static let fullSizeJPEGQuality: CGFloat = 0.9
@@ -35,15 +37,17 @@ enum ProfileStorageError: LocalizedError {
     case duplicatePhoto
     case unauthorized
     case introductionTooLong
+    case photoLimitReached
     case simulatedUploadFailure
 
     var errorDescription: String? {
         switch self {
-        case .invalidImage: "无法读取这张照片，请选择 JPEG、HEIF 或 PNG 图片。"
-        case .duplicatePhoto: "这张照片已经添加过了。"
-        case .unauthorized: "只能修改自己的个人资料。"
-        case .introductionTooLong: "“关于我”超过字数上限。"
-        case .simulatedUploadFailure: "演示上传失败，请重试。"
+        case .invalidImage: String(localized: "This photo couldn't be read. Select a JPEG, HEIF, or PNG image.", defaultValue: "无法读取这张照片，请选择 JPEG、HEIF 或 PNG 图片。", comment: "Profile photo error")
+        case .duplicatePhoto: String(localized: "This photo has already been added.", defaultValue: "这张照片已经添加过了。", comment: "Profile photo error")
+        case .unauthorized: String(localized: "You can edit only your own profile.", defaultValue: "只能修改自己的个人资料。", comment: "Profile authorization error")
+        case .introductionTooLong: String(localized: "About Me exceeds the character limit.", defaultValue: "“关于我”超过字数上限。", comment: "Profile validation error")
+        case .photoLimitReached: String(localized: "You can add up to 5 public photos.", defaultValue: "公开照片最多可添加 5 张。", comment: "Profile photo limit error")
+        case .simulatedUploadFailure: String(localized: "The demo upload failed. Try again.", defaultValue: "演示上传失败，请重试。", comment: "Profile upload error")
         }
     }
 }
@@ -86,6 +90,9 @@ struct LocalProfileRepository {
         existing: EditablePublicProfile
     ) throws -> EditablePublicProfile {
         guard !ownerUserID.isEmpty else { throw ProfileStorageError.unauthorized }
+        guard existing.photos.count < ProfileMediaConfiguration.maximumPhotoCount else {
+            throw ProfileStorageError.photoLimitReached
+        }
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard !existing.photos.contains(where: { $0.contentHash == hash }) else {
             throw ProfileStorageError.duplicatePhoto
@@ -127,6 +134,63 @@ struct LocalProfileRepository {
         )
         do {
             try save(updated, ownerUserID: ownerUserID)
+            return normalizedProfile(updated)
+        } catch {
+            try? FileManager.default.removeItem(at: directory.appending(path: fullName))
+            try? FileManager.default.removeItem(at: directory.appending(path: thumbName))
+            throw error
+        }
+    }
+
+    func importAvatar(
+        data: Data,
+        ownerUserID: String,
+        existing: EditablePublicProfile
+    ) throws -> EditablePublicProfile {
+        guard !ownerUserID.isEmpty else { throw ProfileStorageError.unauthorized }
+        try authorize(existing.photos + [existing.avatar].compactMap { $0 }, ownerUserID: ownerUserID)
+        guard let image = UIImage(data: data),
+              let normalized = image.normalized(),
+              let cropped = normalized.centerCroppedSquare(),
+              let fullData = cropped.resized(maxDimension: 1200)
+                .jpegData(compressionQuality: ProfileMediaConfiguration.fullSizeJPEGQuality),
+              let thumbnailData = cropped.resized(maxDimension: 480)
+                .jpegData(compressionQuality: ProfileMediaConfiguration.thumbnailJPEGQuality) else {
+            throw ProfileStorageError.invalidImage
+        }
+
+        let id = UUID()
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let fullName = "\(id.uuidString)-avatar-full.jpg"
+        let thumbName = "\(id.uuidString)-avatar-thumb.jpg"
+        let directory = mediaDirectory(ownerUserID: ownerUserID)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fullData.write(to: directory.appending(path: fullName), options: .atomic)
+        do {
+            try thumbnailData.write(to: directory.appending(path: thumbName), options: .atomic)
+        } catch {
+            try? FileManager.default.removeItem(at: directory.appending(path: fullName))
+            throw error
+        }
+
+        let previousAvatar = existing.avatar
+        var updated = existing
+        updated.avatar = ManagedProfilePhoto(
+            id: id,
+            ownerUserID: ownerUserID,
+            fullSizeFilename: fullName,
+            thumbnailFilename: thumbName,
+            contentHash: hash,
+            order: 0,
+            isPrimary: true,
+            createdAt: .now
+        )
+        do {
+            try save(updated, ownerUserID: ownerUserID)
+            if let previousAvatar {
+                try? FileManager.default.removeItem(at: directory.appending(path: previousAvatar.fullSizeFilename))
+                try? FileManager.default.removeItem(at: directory.appending(path: previousAvatar.thumbnailFilename))
+            }
             return normalizedProfile(updated)
         } catch {
             try? FileManager.default.removeItem(at: directory.appending(path: fullName))
@@ -194,7 +258,7 @@ struct LocalProfileRepository {
     }
 
     private func save(_ profile: EditablePublicProfile, ownerUserID: String) throws {
-        try authorize(profile.photos, ownerUserID: ownerUserID)
+        try authorize(profile.photos + [profile.avatar].compactMap { $0 }, ownerUserID: ownerUserID)
         let directory = userDirectory(ownerUserID: ownerUserID)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(normalizedProfile(profile))
@@ -214,6 +278,8 @@ struct LocalProfileRepository {
             value.photos[0].isPrimary = true
         }
         for index in value.photos.indices { value.photos[index].order = index }
+        value.avatar?.order = 0
+        value.avatar?.isPrimary = true
         return value
     }
 
@@ -251,6 +317,19 @@ private extension UIImage {
             draw(in: CGRect(origin: .zero, size: target))
         }
     }
+
+    func centerCroppedSquare() -> UIImage? {
+        guard let cgImage else { return nil }
+        let side = min(cgImage.width, cgImage.height)
+        let origin = CGPoint(
+            x: (cgImage.width - side) / 2,
+            y: (cgImage.height - side) / 2
+        )
+        guard let cropped = cgImage.cropping(to: CGRect(origin: origin, size: CGSize(width: side, height: side))) else {
+            return nil
+        }
+        return UIImage(cgImage: cropped, scale: scale, orientation: .up)
+    }
 }
 
 struct ManagedPhotoImage: View {
@@ -270,11 +349,298 @@ struct ManagedPhotoImage: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .accessibilityLabel(photo.isPrimary ? "主照片" : "个人照片")
+        .accessibilityLabel(photo.isPrimary ? String(localized: "Primary Photo", defaultValue: "主照片") : String(localized: "Profile Photo", defaultValue: "个人照片"))
     }
 }
 
-struct PhotoManagementView: View {
+struct CurrentUserAvatar: View {
+    let store: AppStore
+
+    private var displayedPhoto: ManagedProfilePhoto? {
+        store.publicProfile.avatar ?? store.publicProfile.photos.first(where: \.isPrimary)
+    }
+
+    var body: some View {
+        if let displayedPhoto {
+            ManagedPhotoImage(store: store, photo: displayedPhoto, thumbnail: true)
+        } else {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(.secondary)
+                .padding(8)
+        }
+    }
+}
+
+struct AvatarEditorControl: View {
+    @Bindable var store: AppStore
+    var showsDescription = true
+    var avatarSize: CGFloat = 112
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var isPhotoPickerPresented = false
+    @State private var isCameraPresented = false
+    @State private var isSourceDialogPresented = false
+    @State private var candidateImage: UIImage?
+    @State private var cameraIssue: AvatarCameraIssue?
+    @State private var isLoadingSelection = false
+    private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if showsDescription {
+                Text("Avatar", comment: "Avatar section title").font(.title2.bold())
+            }
+            Button {
+                isSourceDialogPresented = true
+            } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    CurrentUserAvatar(store: store)
+                        .frame(width: avatarSize, height: avatarSize)
+                        .clipShape(Circle())
+                        .overlay { Circle().stroke(theme.separator, lineWidth: 1) }
+                    Image(systemName: "pencil")
+                        .font(.system(size: max(9, avatarSize * 0.12), weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: max(20, avatarSize * 0.3), height: max(20, avatarSize * 0.3))
+                        .background(theme.accent, in: Circle())
+                        .overlay { Circle().stroke(theme.elevated, lineWidth: 3) }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Edit Avatar", comment: "Avatar edit accessibility label"))
+
+            if showsDescription {
+                Text("Your avatar is separate from your 5 public photos and doesn't count toward the limit.", comment: "Avatar gallery relationship explanation")
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryText)
+            }
+            if isLoadingSelection {
+                Label("Loading Photo…", systemImage: "icloud.and.arrow.down")
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryText)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .alert("Edit Avatar", isPresented: $isSourceDialogPresented) {
+            Button("Choose from Photo Library") {
+                isPhotoPickerPresented = true
+            }
+            Button("Take Photo") {
+                Task { await prepareCamera() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Choose an avatar source.")
+        }
+        .photosPicker(
+            isPresented: $isPhotoPickerPresented,
+            selection: $pickerItem,
+            matching: .images
+        )
+        .onChange(of: pickerItem) { _, item in
+            guard let item else { return }
+            isLoadingSelection = true
+            Task {
+                defer {
+                    isLoadingSelection = false
+                    pickerItem = nil
+                }
+                do {
+                    guard let data = try await item.loadTransferable(type: Data.self),
+                          let image = UIImage(data: data)?.normalized() else {
+                        throw ProfileStorageError.invalidImage
+                    }
+                    candidateImage = image
+                } catch {
+                    store.toastMessage = String(localized: "Couldn't load the photo. Your previous avatar was kept. \(error.localizedDescription)")
+                }
+            }
+        }
+        .sheet(isPresented: $isCameraPresented) {
+            CameraImagePicker { image in
+                candidateImage = image.normalized()
+                isCameraPresented = false
+            } onCancel: {
+                isCameraPresented = false
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: Binding(
+            get: { candidateImage != nil },
+            set: { if !$0 { candidateImage = nil } }
+        )) {
+            if let candidateImage {
+                AvatarCropConfirmationView(store: store, image: candidateImage) {
+                    self.candidateImage = nil
+                }
+            }
+        }
+        .alert(item: $cameraIssue) { issue in
+            Alert(
+                title: Text(issue.title),
+                message: Text(issue.message),
+                primaryButton: issue.canOpenSettings
+                    ? .default(Text("Open Settings")) { openSettings() }
+                    : .default(Text("OK")),
+                secondaryButton: issue.canOpenSettings ? .cancel(Text("Cancel")) : .cancel()
+            )
+        }
+    }
+
+    private func prepareCamera() async {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            cameraIssue = .unavailable
+            return
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            isCameraPresented = true
+        case .notDetermined:
+            let granted = await withCheckedContinuation { continuation in
+                AVCaptureDevice.requestAccess(for: .video) { continuation.resume(returning: $0) }
+            }
+            if granted {
+                isCameraPresented = true
+            } else {
+                cameraIssue = .denied
+            }
+        case .denied, .restricted:
+            cameraIssue = .denied
+        @unknown default:
+            cameraIssue = .unavailable
+        }
+    }
+
+    private func openSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+}
+
+private enum AvatarCameraIssue: String, Identifiable {
+    case unavailable
+    case denied
+
+    var id: String { rawValue }
+    var title: String {
+        self == .denied
+            ? String(localized: "Camera Access Unavailable", defaultValue: "无法使用相机", comment: "Camera error title")
+            : String(localized: "Camera Unavailable", defaultValue: "相机不可用", comment: "Camera error title")
+    }
+    var message: String {
+        self == .denied
+            ? String(localized: "Allow KKT to use the camera in Settings. You can still choose an avatar from your photo library.", defaultValue: "请在系统设置中允许 KKT 使用相机。你仍可以从照片图库选择头像。", comment: "Camera permission explanation")
+            : String(localized: "This device can't take photos right now. You can still choose an avatar from your photo library.", defaultValue: "此设备当前无法拍摄照片。你仍可以从照片图库选择头像。", comment: "Camera unavailable explanation")
+    }
+    var canOpenSettings: Bool { self == .denied }
+}
+
+private struct AvatarCropConfirmationView: View {
+    @Bindable var store: AppStore
+    let image: UIImage
+    let onFinish: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Spacer()
+                Image(uiImage: image.centerCroppedSquare() ?? image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 280, height: 280)
+                    .clipShape(Circle())
+                    .overlay { Circle().stroke(.white.opacity(0.8), lineWidth: 2) }
+                    .shadow(color: .black.opacity(0.12), radius: 18, y: 8)
+                    .accessibilityLabel(Text("New Avatar Preview"))
+                Text("Your avatar will be center-cropped to a circle. Your current avatar won't change until you confirm.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                Spacer()
+            }
+            .navigationTitle("Crop and Preview")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                        onFinish()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        guard let cropped = image.centerCroppedSquare(),
+                              let data = cropped.jpegData(compressionQuality: 0.92) else {
+                            store.toastMessage = ProfileStorageError.invalidImage.localizedDescription
+                            return
+                        }
+                        if store.saveAvatar(data: data) {
+                            dismiss()
+                            onFinish()
+                        }
+                    } label: {
+                        if store.isProfileSaving { ProgressView() } else { Text("Confirm") }
+                    }
+                    .disabled(store.isProfileSaving)
+                }
+            }
+        }
+    }
+}
+
+private struct CameraImagePicker: UIViewControllerRepresentable {
+    let onCapture: (UIImage) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onCapture: onCapture, onCancel: onCancel)
+    }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.mediaTypes = ["public.image"]
+        picker.cameraCaptureMode = .photo
+        picker.showsCameraControls = true
+        if UIImagePickerController.isCameraDeviceAvailable(.front) {
+            picker.cameraDevice = .front
+        }
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let onCapture: (UIImage) -> Void
+        let onCancel: () -> Void
+
+        init(onCapture: @escaping (UIImage) -> Void, onCancel: @escaping () -> Void) {
+            self.onCapture = onCapture
+            self.onCancel = onCancel
+        }
+
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            guard let image = info[.originalImage] as? UIImage else {
+                onCancel()
+                return
+            }
+            onCapture(image)
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            onCancel()
+        }
+    }
+}
+
+private struct PublicPhotoEditorSection: View {
     @Bindable var store: AppStore
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var previewIndex = 0
@@ -283,23 +649,31 @@ struct PhotoManagementView: View {
     @State private var isReordering = false
 
     private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
+    private var remainingCapacity: Int {
+        max(0, ProfileMediaConfiguration.maximumPhotoCount - store.publicProfile.photos.count)
+    }
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("个人照片").font(.title2.bold())
-                    Text("首张主照片会用于“我的”和公开资料。当前为本地演示存储，不代表已同步到云端。")
+                    HStack {
+                        Text("Public Photos").font(.title2.bold())
+                        Spacer()
+                        Text("\(store.publicProfile.photos.count)/\(ProfileMediaConfiguration.maximumPhotoCount)")
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(remainingCapacity == 0 ? theme.accent : theme.secondaryText)
+                    }
+                    Text("Your primary photo appears in Me and on match cards. Photos are currently stored locally and aren't synced to other users.")
                         .font(.subheadline)
                         .foregroundStyle(theme.secondaryText)
                 }
 
                 if store.publicProfile.photos.isEmpty {
                     ContentUnavailableView(
-                        "还没有照片",
+                        "No Photos Yet",
                         systemImage: "person.crop.rectangle.badge.plus",
-                        description: Text("添加几张自然、清晰的照片，让别人更好地认识你。")
+                        description: Text("Add a few clear, natural photos to help others get to know you.")
                     )
                     .frame(maxWidth: .infinity, minHeight: 220)
                 } else {
@@ -312,18 +686,25 @@ struct PhotoManagementView: View {
 
                 PhotosPicker(
                     selection: $pickerItems,
-                    maxSelectionCount: ProfileMediaConfiguration.maximumPhotoCount ?? 0,
+                    maxSelectionCount: max(remainingCapacity, 1),
                     matching: .images
                 ) {
-                    Label("添加照片", systemImage: "plus")
+                    Label(
+                        remainingCapacity == 0
+                            ? String(localized: "5-photo limit reached", defaultValue: "已达到 5 张上限", comment: "Public photo limit status")
+                            : String(localized: "Add Photos (\(remainingCapacity) remaining)"),
+                        systemImage: remainingCapacity == 0 ? "checkmark.circle.fill" : "plus"
+                    )
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(theme.accent)
                 .controlSize(.large)
+                .disabled(remainingCapacity == 0)
                 .onChange(of: pickerItems) { _, items in
                     Task {
-                        for item in items {
+                        let acceptedItems = items.prefix(remainingCapacity)
+                        for item in acceptedItems {
                             let uploadID = store.beginProfileUpload()
                             do {
                                 guard let data = try await item.loadTransferable(type: Data.self) else {
@@ -339,17 +720,17 @@ struct PhotoManagementView: View {
                 }
 
                 if !store.publicProfile.photos.isEmpty {
-                    Button("调整照片顺序", systemImage: "arrow.up.arrow.down") { isReordering = true }
+                    Button("Reorder Photos", systemImage: "arrow.up.arrow.down") { isReordering = true }
                         .buttonStyle(.bordered)
                 }
 
                 ForEach(store.pendingProfileUploads) { upload in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text(upload.errorMessage == nil ? "正在处理照片" : "照片上传失败")
+                            Text(upload.errorMessage == nil ? String(localized: "Processing Photo", defaultValue: "正在处理照片") : String(localized: "Photo Upload Failed", defaultValue: "照片上传失败"))
                             Spacer()
                             if upload.errorMessage != nil {
-                                Button("重试") { store.retryUpload(upload.id) }
+                                Button("Retry") { store.retryUpload(upload.id) }
                             } else {
                                 Text(upload.progress, format: .percent)
                             }
@@ -362,29 +743,24 @@ struct PhotoManagementView: View {
                     .padding()
                     .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
                 }
-            }
-            .padding(AppDesign.pagePadding)
         }
-        .background(theme.canvas)
-        .navigationTitle("照片管理")
-        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $isPreviewPresented) {
             PhotoPreviewView(store: store, selectedIndex: $previewIndex)
         }
         .sheet(isPresented: $isReordering) {
             PhotoReorderView(store: store)
         }
-        .confirmationDialog("删除这张照片？", isPresented: Binding(
+        .confirmationDialog("Delete This Photo?", isPresented: Binding(
             get: { photoToDelete != nil },
             set: { if !$0 { photoToDelete = nil } }
         ), titleVisibility: .visible) {
-            Button("删除照片", role: .destructive) {
+            Button("Delete Photo", role: .destructive) {
                 if let photoToDelete { store.deleteProfilePhoto(photoToDelete.id) }
                 photoToDelete = nil
             }
-            Button("取消", role: .cancel) { photoToDelete = nil }
+            Button("Cancel", role: .cancel) { photoToDelete = nil }
         } message: {
-            Text("照片会从当前资料和本地演示存储中移除。")
+            Text("The photo will be removed from your current profile and local demo storage.")
         }
     }
 
@@ -400,7 +776,7 @@ struct PhotoManagementView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 18))
                     .overlay(alignment: .bottomLeading) {
                         if photo.isPrimary {
-                            Label("主照片", systemImage: "star.fill")
+                            Label("Primary Photo", systemImage: "star.fill")
                                 .font(.caption.bold())
                                 .padding(7)
                                 .background(.ultraThinMaterial, in: Capsule())
@@ -412,16 +788,16 @@ struct PhotoManagementView: View {
 
             Menu {
                 if !photo.isPrimary {
-                    Button("设为主照片", systemImage: "star") { store.setPrimaryPhoto(photo.id) }
+                    Button("Set as Primary", systemImage: "star") { store.setPrimaryPhoto(photo.id) }
                 }
-                Button("删除", systemImage: "trash", role: .destructive) { photoToDelete = photo }
+                Button("Delete", systemImage: "trash", role: .destructive) { photoToDelete = photo }
             } label: {
                 Image(systemName: "ellipsis")
                     .frame(width: 36, height: 36)
                     .background(.ultraThinMaterial, in: Circle())
                     .padding(7)
             }
-            .accessibilityLabel("管理第 \(index + 1) 张照片")
+            .accessibilityLabel(Text("Manage photo \(index + 1)"))
         }
     }
 }
@@ -440,13 +816,13 @@ private struct PhotoPreviewView: View {
                         .scaledToFit()
                         .padding()
                         .tag(index)
-                        .accessibilityLabel("第 \(index + 1) 张照片，共 \(store.publicProfile.photos.count) 张")
+                        .accessibilityLabel(Text("Photo \(index + 1) of \(store.publicProfile.photos.count)"))
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             .background(theme.canvas)
-            .navigationTitle("照片预览")
-            .toolbar { Button("完成") { dismiss() } }
+            .navigationTitle("Photo Preview")
+            .toolbar { Button("Done") { dismiss() } }
         }
     }
 }
@@ -463,14 +839,14 @@ private struct PhotoReorderView: View {
                         ManagedPhotoImage(store: store, photo: photo, thumbnail: true)
                             .frame(width: 58, height: 58)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
-                        Text(photo.isPrimary ? "主照片" : "个人照片")
+                        Text(photo.isPrimary ? String(localized: "Primary Photo", defaultValue: "主照片") : String(localized: "Profile Photo", defaultValue: "个人照片"))
                     }
                 }
                 .onMove { store.moveProfilePhotos(fromOffsets: $0, toOffset: $1) }
             }
             .environment(\.editMode, .constant(.active))
-            .navigationTitle("调整顺序")
-            .toolbar { Button("完成") { dismiss() } }
+            .navigationTitle("Reorder Photos")
+            .toolbar { Button("Done") { dismiss() } }
         }
     }
 }
@@ -480,101 +856,162 @@ struct EditPublicProfileView: View {
     @State private var introduction: String
     @State private var showDiscardConfirmation = false
     @Environment(\.dismiss) private var dismiss
+    private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
+    private var hasChanges: Bool { introduction != store.publicProfile.introduction }
+    private var isValid: Bool { introduction.count <= ProfileMediaConfiguration.introductionLimit }
 
     init(store: AppStore) {
         self.store = store
         _introduction = State(initialValue: store.publicProfile.introduction)
     }
 
-    private var hasChanges: Bool { introduction != store.publicProfile.introduction }
-    private var isValid: Bool { introduction.count <= ProfileMediaConfiguration.introductionLimit }
-
-    var body: some View {
-        Form {
-            Section {
-                TextEditor(text: $introduction)
-                    .frame(minHeight: 190)
-                    .accessibilityLabel("关于我")
-                HStack {
-                    Text("可以写写你的性格、生活方式，以及期待怎样的连接。")
-                    Spacer()
-                    Text("\(introduction.count)/\(ProfileMediaConfiguration.introductionLimit)")
-                        .foregroundStyle(isValid ? Color.secondary : Color.red)
-                }
-                .font(.caption)
-            } header: {
-                Text("关于我")
-            }
-
-            Section("写作提示（可选）") {
-                Text("• 理想周末是什么样？\n• 最近投入的一件事是什么？\n• 希望两个人如何相处？")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .navigationTitle("编辑资料")
-        .navigationBarTitleDisplayMode(.inline)
-        .interactiveDismissDisabled(hasChanges)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("取消") {
-                    if hasChanges { showDiscardConfirmation = true } else { dismiss() }
-                }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("保存") {
-                    if store.saveIntroduction(introduction) { dismiss() }
-                }
-                .disabled(!hasChanges || !isValid || store.isProfileSaving)
-            }
-        }
-        .confirmationDialog("放弃未保存的修改？", isPresented: $showDiscardConfirmation) {
-            Button("放弃修改", role: .destructive) { dismiss() }
-            Button("继续编辑", role: .cancel) {}
-        }
-    }
-}
-
-struct MyPublicProfileView: View {
-    @Bindable var store: AppStore
-    @State private var selectedPhoto = 0
-    private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
-
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if store.publicProfile.photos.isEmpty {
-                    ContentUnavailableView("暂无公开照片", systemImage: "person.crop.rectangle", description: Text("前往照片管理添加照片。"))
-                        .frame(maxWidth: .infinity, minHeight: 280)
-                } else {
-                    TabView(selection: $selectedPhoto) {
-                        ForEach(Array(store.publicProfile.photos.enumerated()), id: \.element.id) { index, photo in
-                            ManagedPhotoImage(store: store, photo: photo)
-                                .tag(index)
-                        }
-                    }
-                    .tabViewStyle(.page(indexDisplayMode: .always))
-                    .frame(height: 380)
-                    .clipShape(RoundedRectangle(cornerRadius: 28))
-                }
-
-                Text(store.draft.nickname.isEmpty ? "演示用户" : store.draft.nickname)
-                    .font(.largeTitle.bold())
-                Text(LocationCatalog.city(id: store.draft.cityID)?.displayName ?? "尚未选择城市")
-                    .foregroundStyle(theme.secondaryText)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("关于我").font(.headline)
-                    Text(store.publicProfile.introduction.isEmpty ? "还没有填写个人介绍。" : store.publicProfile.introduction)
-                        .foregroundStyle(store.publicProfile.introduction.isEmpty ? theme.secondaryText : theme.primaryText)
-                }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
+            VStack(alignment: .leading, spacing: 24) {
+                PublicProfilePreviewSection(
+                    store: store,
+                    introduction: introduction
+                )
+                PublicPhotoEditorSection(store: store)
+                PublicIntroductionEditorSection(
+                    introduction: $introduction,
+                    limit: ProfileMediaConfiguration.introductionLimit
+                )
             }
             .padding(AppDesign.pagePadding)
         }
         .background(theme.canvas)
-        .navigationTitle("公开资料预览")
+        .navigationTitle("Edit Profile")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(hasChanges)
+        .interactiveDismissDisabled(hasChanges)
+        .toolbar {
+            if hasChanges {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showDiscardConfirmation = true }
+                }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button {
+                    if store.saveIntroduction(introduction) {
+                        introduction = store.publicProfile.introduction
+                    }
+                } label: {
+                    if store.isProfileSaving {
+                        ProgressView()
+                    } else {
+                        Text("Save")
+                    }
+                }
+                .disabled(!hasChanges || !isValid || store.isProfileSaving)
+            }
+        }
+        .confirmationDialog("Discard Unsaved Changes?", isPresented: $showDiscardConfirmation) {
+            Button("Discard Changes", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
+        }
+    }
+}
+
+private struct PublicProfilePreviewSection: View {
+    let store: AppStore
+    let introduction: String
+    @State private var selectedPhoto = 0
+    private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Public Profile Preview", systemImage: "eye")
+                    .font(.headline)
+                Spacer()
+                Text("How other users see you")
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryText)
+            }
+
+            if store.publicProfile.photos.isEmpty {
+                ContentUnavailableView(
+                    "No Public Photos",
+                    systemImage: "person.crop.rectangle.badge.plus",
+                    description: Text("Photos you add below will appear here immediately.")
+                )
+                .frame(maxWidth: .infinity, minHeight: 260)
+            } else {
+                TabView(selection: $selectedPhoto) {
+                    ForEach(Array(store.publicProfile.photos.enumerated()), id: \.element.id) { index, photo in
+                        ManagedPhotoImage(store: store, photo: photo)
+                            .tag(index)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .always))
+                .frame(height: 360)
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .onAppear { selectPrimaryPhoto() }
+                .onChange(of: store.publicProfile.photos) { _, photos in
+                    selectedPhoto = min(selectedPhoto, max(0, photos.count - 1))
+                }
+            }
+
+            HStack(spacing: 12) {
+                CurrentUserAvatar(store: store)
+                    .frame(width: 58, height: 58)
+                    .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(store.draft.nickname.isEmpty ? String(localized: "Demo User", defaultValue: "演示用户") : store.draft.nickname)
+                        .font(.title.bold())
+                    Text(LocationCatalog.city(id: store.draft.cityID)?.displayName ?? String(localized: "No city selected", defaultValue: "尚未选择城市"))
+                        .foregroundStyle(theme.secondaryText)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("About Me").font(.headline)
+                Text(introduction.isEmpty ? String(localized: "No introduction yet.", defaultValue: "还没有填写个人介绍。") : introduction)
+                    .foregroundStyle(introduction.isEmpty ? theme.secondaryText : theme.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .padding(16)
+        .background(theme.elevated, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+
+    }
+
+    private func selectPrimaryPhoto() {
+        selectedPhoto = store.publicProfile.photos.firstIndex(where: \.isPrimary) ?? 0
+    }
+}
+
+private struct PublicIntroductionEditorSection: View {
+    @Binding var introduction: String
+    let limit: Int
+
+    private var isValid: Bool { introduction.count <= limit }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("About Me").font(.title2.bold())
+                Spacer()
+                Text("\(introduction.count)/\(limit)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(isValid ? Color.secondary : Color.red)
+            }
+            TextEditor(text: $introduction)
+                .frame(minHeight: 170)
+                .padding(10)
+                .background(.background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(isValid ? Color.secondary.opacity(0.2) : Color.red, lineWidth: 1)
+                }
+                .accessibilityLabel(Text("About Me"))
+            Text("Share your personality, lifestyle, and the kind of connection you're looking for. Changes appear in the preview above.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 }

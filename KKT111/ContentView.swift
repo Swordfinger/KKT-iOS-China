@@ -1,5 +1,6 @@
 import AuthenticationServices
 import SwiftUI
+import Translation
 
 struct ContentView: View {
     @State private var store = AppStore()
@@ -32,13 +33,13 @@ struct ContentView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: store.onboardingStep)
         .sensoryFeedback(.success, trigger: store.conversations.count)
         .alert(
-            "知缘",
+            "KKT",
             isPresented: Binding(
                 get: { store.toastMessage != nil },
                 set: { if !$0 { store.toastMessage = nil } }
             )
         ) {
-            Button("知道了") { store.toastMessage = nil }
+            Button("OK") { store.toastMessage = nil }
         } message: {
             Text(store.toastMessage ?? "")
         }
@@ -70,10 +71,10 @@ private struct WelcomeView: View {
                     .padding(.bottom, 20)
 
                 VStack(spacing: 10) {
-                    Text("知缘")
+                    Text("KKT")
                         .font(.system(size: 42, weight: .bold, design: .rounded))
                         .foregroundStyle(theme.primaryText)
-                    Text("从理解彼此开始，遇见认真关系")
+                    Text("Meaningful relationships begin with understanding")
                         .font(.title3.weight(.medium))
                         .foregroundStyle(theme.secondaryText)
                         .multilineTextAlignment(.center)
@@ -87,10 +88,10 @@ private struct WelcomeView: View {
                     Button {
                         store.signInWithWeChat()
                     } label: {
-                        Label("使用微信登录", systemImage: "message.fill")
+                        Label("Continue with WeChat", systemImage: "message.fill")
                     }
                     .buttonStyle(PrimaryActionButtonStyle(theme: theme))
-                    .accessibilityHint("需要安装微信并完成开放平台配置")
+                    .accessibilityHint("Requires WeChat and completed Open Platform configuration")
 
                     SignInWithAppleButton(.continue) { request in
                         request.requestedScopes = [.fullName, .email]
@@ -99,13 +100,13 @@ private struct WelcomeView: View {
                         case .success:
                             store.signInForDemo(provider: .apple)
                         case .failure(let error):
-                            store.toastMessage = "Apple 登录未完成：\(error.localizedDescription)"
+                            store.toastMessage = String(localized: "Apple sign-in was not completed: \(error.localizedDescription)")
                         }
                     }
                     .signInWithAppleButtonStyle(store.appearanceMode == .night ? .white : .black)
                     .frame(height: 52)
 
-                    Button("体验演示模式") {
+                    Button("Try Demo Mode") {
                         store.signInForDemo()
                     }
                     .font(.subheadline.weight(.semibold))
@@ -116,27 +117,27 @@ private struct WelcomeView: View {
                 .disabled(store.isLoading)
 
                 if store.isLoading {
-                    ProgressView("正在安全登录…")
+                    ProgressView("Signing in securely…")
                         .padding(.top, 18)
                 }
 
                 Spacer(minLength: 36)
 
                 VStack(spacing: 9) {
-                    Text("八字内容仅供传统文化与娱乐参考，不预测关系结果。")
+                    Text("Bazi content is for cultural and entertainment reference only and does not predict relationship outcomes.")
                         .font(.footnote)
                         .foregroundStyle(theme.secondaryText)
                         .multilineTextAlignment(.center)
                     HStack(spacing: 18) {
-                        Button("隐私政策") {
-                            store.toastMessage = "正式隐私政策 URL 待配置"
+                        Button("Privacy Policy") {
+                            store.toastMessage = String(localized: "The production privacy policy URL has not been configured.")
                         }
-                        Button("服务条款") {
-                            store.toastMessage = "正式服务条款 URL 待配置"
+                        Button("Terms of Service") {
+                            store.toastMessage = String(localized: "The production terms URL has not been configured.")
                         }
                     }
                     .font(.footnote.weight(.medium))
-                    Text("演示模式中的人物与资料均为虚构")
+                    Text("People and profiles in demo mode are fictional")
                         .font(.caption)
                         .foregroundStyle(theme.accent)
                 }
@@ -173,7 +174,7 @@ private struct OnboardingHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("第 \(step) 步，共 \(total) 步")
+                Text("Step \(step) of \(total)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.accent)
                 Spacer()
@@ -201,22 +202,22 @@ private struct ProfileSetupView: View {
                     OnboardingHeader(
                         step: 1,
                         total: 2,
-                        title: "先认识你",
-                        subtitle: "公开资料帮助对方快速了解真实的你。",
+                        title: String(localized: "Tell us about yourself"),
+                        subtitle: String(localized: "Your public profile helps others get to know the real you."),
                         theme: theme
                     )
 
                     VStack(spacing: 14) {
                         ProfilePlaceholder(symbol: "person.fill", theme: theme, height: 132)
-                        TextField("昵称", text: $store.draft.nickname)
+                        TextField("Nickname", text: $store.draft.nickname)
                             .textFieldStyle(PremiumTextFieldStyle(theme: theme))
-                        TextField("用一两句话介绍自己", text: $store.draft.introduction, axis: .vertical)
+                        TextField("Introduce yourself in a sentence or two", text: $store.draft.introduction, axis: .vertical)
                             .lineLimit(3...5)
                             .textFieldStyle(PremiumTextFieldStyle(theme: theme))
 
                         NavigationLink {
                             LocationPickerView(
-                                title: "选择当前城市",
+                                title: String(localized: "Choose Current City"),
                                 selectedCountry: $store.currentCityCountry,
                                 selectedRegion: $store.currentCityRegion,
                                 selectedCityID: $store.draft.cityID,
@@ -224,8 +225,8 @@ private struct ProfileSetupView: View {
                             )
                         } label: {
                             SelectionRow(
-                                title: "当前城市",
-                                value: LocationCatalog.city(id: store.draft.cityID)?.displayName ?? "请选择",
+                                title: String(localized: "Current City"),
+                                value: LocationCatalog.city(id: store.draft.cityID)?.displayName ?? String(localized: "Choose"),
                                 icon: "mappin.and.ellipse",
                                 theme: theme
                             )
@@ -234,9 +235,9 @@ private struct ProfileSetupView: View {
                     .premiumCard(theme: theme)
 
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("关系期待")
+                        Text("Relationship Goal")
                             .font(.headline)
-                        Picker("关系期待", selection: $store.draft.goal) {
+                        Picker("Relationship Goal", selection: $store.draft.goal) {
                             ForEach(DatingGoal.allCases) { goal in
                                 Text(goal.rawValue).tag(goal)
                             }
@@ -244,25 +245,25 @@ private struct ProfileSetupView: View {
                         .pickerStyle(.segmented)
 
                         Divider()
-                        Text("兴趣（可选）")
+                        Text("Interests (Optional)")
                             .font(.headline)
                         InterestGrid(store: store)
-                        Text("不填写也能继续，我们不会臆测你的兴趣。")
+                        Text("You can continue without adding any. We won't guess your interests.")
                             .font(.footnote)
                             .foregroundStyle(theme.secondaryText)
                     }
                     .premiumCard(theme: theme)
 
                     VStack(alignment: .leading, spacing: 12) {
-                        Toggle("我已阅读并接受服务条款与隐私政策", isOn: $store.draft.acceptedTerms)
-                        Toggle("我会遵守社区规范", isOn: $store.draft.acceptedGuidelines)
+                        Toggle("I have read and accept the Terms of Service and Privacy Policy", isOn: $store.draft.acceptedTerms)
+                        Toggle("I agree to follow the Community Guidelines", isOn: $store.draft.acceptedGuidelines)
                     }
                     .font(.subheadline)
                     .premiumCard(theme: theme)
 
-                    Button("继续填写生辰信息") {
+                    Button("Continue to Birth Details") {
                         guard store.draft.acceptedTerms && store.draft.acceptedGuidelines else {
-                            store.toastMessage = "请先阅读并接受协议与社区规范"
+                            store.toastMessage = String(localized: "Please accept the terms and Community Guidelines first.")
                             return
                         }
                         store.continueFromProfile()
@@ -273,7 +274,7 @@ private struct ProfileSetupView: View {
                 .padding(.bottom, 32)
             }
             .background(theme.canvas)
-            .navigationTitle("建立资料")
+            .navigationTitle("Create Profile")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -290,23 +291,23 @@ private struct BirthSetupView: View {
                     OnboardingHeader(
                         step: 2,
                         total: 2,
-                        title: "创建文化档案",
-                        subtitle: "准确地点与时区有助于历法计算，原始资料仅本人可见。",
+                        title: String(localized: "Create Your Cultural Profile"),
+                        subtitle: String(localized: "An accurate place and time zone help with calendar calculations. Your original details remain private."),
                         theme: theme
                     )
 
                     VStack(spacing: 16) {
-                        Picker("历法", selection: $store.draft.calendarKind) {
+                        Picker("Calendar", selection: $store.draft.calendarKind) {
                             ForEach(CalendarInputKind.allCases) { kind in
                                 Text(kind.rawValue).tag(kind)
                             }
                         }
                         .pickerStyle(.segmented)
 
-                        DatePicker("出生日期", selection: $store.draft.birthDate, in: ...Date.now, displayedComponents: .date)
-                        Toggle("我不知道出生时刻", isOn: $store.draft.unknownBirthTime)
+                        DatePicker("Date of Birth", selection: $store.draft.birthDate, in: ...Date.now, displayedComponents: .date)
+                        Toggle("I don't know my birth time", isOn: $store.draft.unknownBirthTime)
                         if !store.draft.unknownBirthTime {
-                            DatePicker("出生时刻", selection: $store.draft.birthTime, displayedComponents: .hourAndMinute)
+                            DatePicker("Time of Birth", selection: $store.draft.birthTime, displayedComponents: .hourAndMinute)
                         }
                     }
                     .premiumCard(theme: theme)
@@ -314,7 +315,7 @@ private struct BirthSetupView: View {
                     VStack(spacing: 2) {
                         NavigationLink {
                             LocationPickerView(
-                                title: "选择出生城市",
+                                title: String(localized: "Choose Birth City"),
                                 selectedCountry: $store.birthCityCountry,
                                 selectedRegion: $store.birthCityRegion,
                                 selectedCityID: $store.draft.birthCityID,
@@ -322,8 +323,8 @@ private struct BirthSetupView: View {
                             )
                         } label: {
                             SelectionRow(
-                                title: "出生城市",
-                                value: LocationCatalog.city(id: store.draft.birthCityID)?.displayName ?? "请选择",
+                                title: String(localized: "Birth City"),
+                                value: LocationCatalog.city(id: store.draft.birthCityID)?.displayName ?? String(localized: "Choose"),
                                 icon: "building.2",
                                 theme: theme
                             )
@@ -335,8 +336,8 @@ private struct BirthSetupView: View {
                             TimeZonePickerView(selectedID: $store.draft.timeZoneID, mode: store.appearanceMode)
                         } label: {
                             SelectionRow(
-                                title: "出生时区",
-                                value: store.draft.timeZoneID.isEmpty ? "选择出生城市后自动建议" : TimeZoneOption(id: store.draft.timeZoneID).displayName,
+                                title: String(localized: "Birth Time Zone"),
+                                value: store.draft.timeZoneID.isEmpty ? String(localized: "Suggested after choosing a birth city") : TimeZoneOption(id: store.draft.timeZoneID).displayName,
                                 icon: "globe.americas",
                                 theme: theme
                             )
@@ -346,21 +347,21 @@ private struct BirthSetupView: View {
 
                     InlineNotice(
                         icon: "lock.shield.fill",
-                        title: "你的隐私",
-                        text: "准确日期、时刻和地点不会展示给其他用户。历史夏令时将按出生日期处理。",
+                        title: String(localized: "Your Privacy"),
+                        text: String(localized: "Your exact date, time, and place are never shown to other users. Historical daylight saving time is handled using your birth date."),
                         theme: theme
                     )
 
                     if !store.isAdult {
                         InlineNotice(
                             icon: "exclamationmark.triangle.fill",
-                            title: "年龄要求",
-                            text: "知缘仅向年满 18 岁的用户开放。",
+                            title: String(localized: "Age Requirement"),
+                            text: String(localized: "KKT is available only to people age 18 or older."),
                             theme: theme
                         )
                     }
 
-                    Button("生成我的文化档案") {
+                    Button("Create My Cultural Profile") {
                         store.completeBirthSetup()
                     }
                     .buttonStyle(PrimaryActionButtonStyle(theme: theme))
@@ -369,11 +370,11 @@ private struct BirthSetupView: View {
                 .padding(.bottom, 32)
             }
             .background(theme.canvas)
-            .navigationTitle("生辰资料")
+            .navigationTitle("Birth Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("返回") { store.onboardingStep = .profile }
+                    Button("Back") { store.onboardingStep = .profile }
                 }
             }
         }
@@ -394,8 +395,8 @@ private struct LocationPickerView: View {
 
     var body: some View {
         List {
-            Section("国家或地区") {
-                Picker("国家或地区", selection: $selectedCountry) {
+            Section("Country or Region") {
+                Picker("Country or Region", selection: $selectedCountry) {
                     ForEach(LocationCatalog.countries) { country in
                         Text(country.name).tag(country.id)
                     }
@@ -406,14 +407,14 @@ private struct LocationPickerView: View {
                     }
                 }
             }
-            Section("省、州或地区") {
-                Picker("省、州或地区", selection: $selectedRegion) {
+            Section("State, Province, or Region") {
+                Picker("State, Province, or Region", selection: $selectedRegion) {
                     ForEach(regions) { region in
                         Text(region.name).tag(region.id)
                     }
                 }
             }
-            Section("城市") {
+            Section("City") {
                 ForEach(cities) { city in
                     Button {
                         selectedCityID = city.id
@@ -439,7 +440,7 @@ private struct LocationPickerView: View {
                 }
             }
         }
-        .searchable(text: $query, prompt: "搜索目录中的城市")
+        .searchable(text: $query, prompt: "Search cities")
         .navigationTitle(title)
     }
 }
@@ -465,8 +466,8 @@ private struct TimeZonePickerView: View {
             }
             .buttonStyle(.plain)
         }
-        .searchable(text: $query, prompt: "搜索 IANA 时区")
-        .navigationTitle("确认出生时区")
+        .searchable(text: $query, prompt: "Search IANA time zones")
+        .navigationTitle("Confirm Birth Time Zone")
     }
 }
 
@@ -475,17 +476,17 @@ private struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $store.selectedTab) {
-            Tab("缘分", systemImage: "heart", value: AppTab.discover) {
+            Tab("Destiny", systemImage: "heart", value: AppTab.discover) {
                 HomeView(store: store)
             }
-            Tab("喜欢我的", systemImage: "heart.circle.fill", value: AppTab.incomingLikes) {
+            Tab("Likes You", systemImage: "heart.circle.fill", value: AppTab.incomingLikes) {
                 IncomingLikesView(store: store)
             }
-            Tab("消息", systemImage: "bubble.left.and.bubble.right", value: AppTab.conversations) {
+            Tab("Messages", systemImage: "bubble.left.and.bubble.right", value: AppTab.conversations) {
                 ConversationListView(store: store)
             }
             .badge(store.unreadCount)
-            Tab("我的", systemImage: "person", value: AppTab.account) {
+            Tab("Me", systemImage: "person", value: AppTab.account) {
                 AccountView(store: store)
             }
         }
@@ -514,6 +515,7 @@ private struct MatchResultsView: View {
     @State private var dragOffset: CGSize = .zero
     @State private var draggingCandidateID: UUID?
     @State private var isTransitioning = false
+    @State private var isFilterPresented = false
     private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
     private var deckItems: [MatchDeckItem] {
         Array(store.deckCandidates.prefix(3).enumerated()).map { offset, candidate in
@@ -523,17 +525,25 @@ private struct MatchResultsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            DestinyHeader(
+                theme: theme,
+                showFilters: { isFilterPresented = true }
+            )
+            .padding(.horizontal, AppDesign.pagePadding)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+
             if store.isLoading {
-                ProgressView("正在寻找合适的人…")
+                ProgressView("Finding compatible people…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = store.networkError {
-                RetryState(title: "缘分加载失败", message: error, theme: theme) {
+                RetryState(title: String(localized: "Unable to Load Matches"), message: error, theme: theme) {
                     store.networkError = nil
                 }
             } else if store.deckCandidates.isEmpty {
                 EmptyState(
-                    title: "暂时没有新的缘分",
-                    message: "没有符合双方偏好与安全规则的用户，稍后再来看看。",
+                    title: String(localized: "No New Matches Yet"),
+                    message: String(localized: "No one currently meets both people's preferences and safety rules. Check back later."),
                     icon: "heart.slash",
                     theme: theme
                 )
@@ -547,12 +557,21 @@ private struct MatchResultsView: View {
                                 - proxy.safeAreaInsets.trailing
                                 - 20
                         ),
-                        height: max(
-                            0,
-                            proxy.size.height
-                                - proxy.safeAreaInsets.top
-                                - proxy.safeAreaInsets.bottom
-                                - 36
+                        height: min(
+                            max(
+                                0,
+                                proxy.size.height
+                                    - proxy.safeAreaInsets.top
+                                    - proxy.safeAreaInsets.bottom
+                                    - 36
+                            ),
+                            max(
+                                0,
+                                proxy.size.width
+                                    - proxy.safeAreaInsets.leading
+                                    - proxy.safeAreaInsets.trailing
+                                    - 20
+                            ) * 1.34
                         )
                     )
 
@@ -578,8 +597,8 @@ private struct MatchResultsView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                    .accessibilityLabel("缘分推荐卡片组")
-                    .accessibilityHint("向右轻扫喜欢，向左轻扫略过；轻点姓名查看完整资料")
+                    .accessibilityLabel("Match recommendation card stack")
+                    .accessibilityHint("Swipe right to like or left to pass. Tap the name to view the full profile.")
                 }
                 .onAppear {
                     resetSwipeState()
@@ -590,6 +609,9 @@ private struct MatchResultsView: View {
                     settleActiveCard()
                 }
             }
+        }
+        .sheet(isPresented: $isFilterPresented) {
+            MatchingPreferencesSheet(store: store)
         }
     }
 
@@ -646,7 +668,7 @@ private struct MatchResultsView: View {
                     draggingCandidateID = nil
                 }
                 isTransitioning = false
-                store.toastMessage = store.recommendationActionError ?? "操作未保存，请重试"
+                store.toastMessage = store.recommendationActionError ?? String(localized: "The action wasn't saved. Please try again.")
             }
         }
     }
@@ -684,12 +706,6 @@ private struct MatchProfileCard: View {
     private var cityLabel: String {
         LocationCatalog.city(id: candidate.cityID)?.displayName ?? candidate.city
     }
-    private var hometownLabel: String? {
-        LocationCatalog.city(id: candidate.hometownCityID)?.name
-    }
-    private var heightLabel: String? {
-        candidate.heightCentimeters.map { "\($0) cm" }
-    }
     var body: some View {
         ZStack {
             MatchCardPhoto(candidate: candidate, theme: theme)
@@ -703,12 +719,6 @@ private struct MatchProfileCard: View {
             .allowsHitTesting(false)
 
             VStack {
-                HStack {
-                    Spacer()
-                    MatchCompatibilityBadge(score: candidate.score)
-                }
-                .padding(14)
-
                 Spacer(minLength: dynamicTypeSize.isAccessibilitySize ? 80 : 140)
 
                 VStack(alignment: .leading, spacing: dynamicTypeSize.isAccessibilitySize ? 7 : 9) {
@@ -730,12 +740,12 @@ private struct MatchProfileCard: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("查看\(candidate.name)，\(candidate.age)岁的公开资料")
-                    .accessibilityHint("打开公开资料和照片")
+                    .accessibilityLabel("View \(candidate.name)'s public profile, age \(candidate.age)")
+                    .accessibilityHint("Open the public profile and photos")
 
                     Label(
                         store.candidateDistanceLabel(candidate).map { "\(cityLabel) · \($0)" }
-                            ?? "\(cityLabel) · 距离暂不可用",
+                            ?? String(localized: "\(cityLabel) · Distance unavailable"),
                         systemImage: "location.fill"
                     )
                     .font(.subheadline)
@@ -746,18 +756,6 @@ private struct MatchProfileCard: View {
                     MatchOverlayTags(
                         interests: candidate.interests,
                         maximumVisible: dynamicTypeSize.isAccessibilitySize ? 2 : 5
-                    )
-
-                    Label(candidate.goal.rawValue, systemImage: "heart.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel("关系期待：\(candidate.goal.rawValue)")
-
-                    MatchOverlaySupportingDetails(
-                        hometown: hometownLabel,
-                        height: heightLabel,
-                        baziSummary: store.candidateBaziSummary(candidate)
                     )
 
                 }
@@ -776,8 +774,132 @@ private struct MatchProfileCard: View {
         }
         .shadow(color: .black.opacity(store.appearanceMode == .night ? 0.2 : 0.07), radius: 12, y: 5)
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: "喜欢") { onLike() }
-        .accessibilityAction(named: "略过") { onPass() }
+        .accessibilityAction(named: "Like") { onLike() }
+        .accessibilityAction(named: "Pass") { onPass() }
+    }
+}
+
+private struct DestinyHeader: View {
+    let theme: AppDesign
+    let showFilters: () -> Void
+
+    var body: some View {
+        ZStack {
+            BrandMark(color: theme.cultural)
+                .frame(width: 44, height: 44)
+                .accessibilityLabel("KKT")
+
+            HStack {
+                Button(action: showFilters) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Matching Preferences")
+
+                Spacer()
+
+                NavigationLink {
+                    FeaturedUsersView(theme: theme)
+                } label: {
+                    Text("Featured Users")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 4)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+    }
+}
+
+private struct MatchingPreferencesSheet: View {
+    @Bindable var store: AppStore
+    @State private var draft: MatchingPreferences
+    @State private var hometownCountry = "CA"
+    @State private var hometownRegion = "CA-BC"
+    @State private var isHometownPickerPresented = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(store: AppStore) {
+        self.store = store
+        _draft = State(initialValue: store.matchingPreferences)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Age Range") {
+                    Stepper("Minimum: \(draft.minimumAge)", value: $draft.minimumAge, in: 18...draft.maximumAge)
+                    Stepper("Maximum: \(draft.maximumAge)", value: $draft.maximumAge, in: draft.minimumAge...80)
+                }
+                Section("Height Range") {
+                    Stepper("Minimum: \(draft.minimumHeight) cm", value: $draft.minimumHeight, in: 140...draft.maximumHeight)
+                    Stepper("Maximum: \(draft.maximumHeight) cm", value: $draft.maximumHeight, in: draft.minimumHeight...210)
+                }
+                Section("Hometown") {
+                    Button {
+                        if let city = LocationCatalog.city(id: draft.hometownCityID) {
+                            hometownCountry = city.countryCode
+                            hometownRegion = city.regionID
+                        }
+                        isHometownPickerPresented = true
+                    } label: {
+                        HStack {
+                            Text("Hometown")
+                            Spacer()
+                            Text(LocationCatalog.city(id: draft.hometownCityID)?.displayName ?? String(localized: "Any Hometown"))
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Matching Preferences")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Reset") {
+                        draft = .defaultValue
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") {
+                        store.applyMatchingPreferences(draft)
+                        dismiss()
+                    }
+                }
+            }
+            .sheet(isPresented: $isHometownPickerPresented) {
+                NavigationStack {
+                    LocationPickerView(
+                        title: String(localized: "Choose Hometown"),
+                        selectedCountry: $hometownCountry,
+                        selectedRegion: $hometownRegion,
+                        selectedCityID: $draft.hometownCityID
+                    ) { city in
+                        draft.hometownCityID = city.id
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct FeaturedUsersView: View {
+    let theme: AppDesign
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Featured Users", systemImage: "sparkles")
+        } description: {
+            Text("Premium access is not available yet. Subscription and entitlement integration will be connected here when billing is configured.")
+        }
+        .foregroundStyle(theme.primaryText)
+        .background(theme.canvas)
+        .navigationTitle("Featured Users")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -791,10 +913,10 @@ private struct MatchCardPhoto: View {
                 Image(candidate.orderedPhotoAssetNames[candidate.primaryPhotoIndex])
                     .resizable()
                     .scaledToFill()
-                    .accessibilityLabel("\(candidate.name)的主照片")
+                    .accessibilityLabel("\(candidate.name)'s primary photo")
             } else if let assetName = candidate.photoAssetName, candidate.photoCount > candidate.primaryPhotoIndex {
                 ContactSheetPhoto(assetName: assetName, index: candidate.primaryPhotoIndex)
-                    .accessibilityLabel("\(candidate.name)的主照片")
+                    .accessibilityLabel("\(candidate.name)'s primary photo")
             } else {
                 ZStack {
                     theme.cultural
@@ -803,12 +925,12 @@ private struct MatchCardPhoto: View {
                     VStack(spacing: 10) {
                         Image(systemName: candidate.symbol)
                             .font(.system(size: 72, weight: .light))
-                        Text("暂未上传照片")
+                        Text("No Photo Yet")
                             .font(.subheadline.weight(.semibold))
                     }
                     .foregroundStyle(.white.opacity(0.92))
                 }
-                .accessibilityLabel("\(candidate.name)暂未上传照片")
+                .accessibilityLabel("\(candidate.name) has not uploaded a photo")
             }
         }
         .clipped()
@@ -835,11 +957,11 @@ private struct MatchOverlayTags: View {
                 }
                 if hiddenCount > 0 {
                     overlayChip("+\(hiddenCount)")
-                        .accessibilityLabel("另有\(hiddenCount)个标签，可在完整资料中查看")
+                        .accessibilityLabel("\(hiddenCount) more tags are available in the full profile")
                 }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("注册标签：\(interests.joined(separator: "、"))")
+            .accessibilityLabel("Profile tags: \(interests.joined(separator: ", "))")
         }
     }
 
@@ -862,8 +984,8 @@ private struct MatchOverlaySupportingDetails: View {
     let baziSummary: String
 
     private var displayText: String {
-        let hometownText = hometown.map { "来自\($0)" } ?? "籍贯未填写"
-        let heightText = height ?? "身高未填写"
+        let hometownText = hometown.map { String(localized: "From \($0)") } ?? String(localized: "Hometown not provided")
+        let heightText = height ?? String(localized: "Height not provided")
         return [hometownText, heightText, baziSummary].joined(separator: " · ")
     }
 
@@ -897,8 +1019,8 @@ private struct MatchCompatibilityBadge: View {
                     .stroke(.white.opacity(0.2), lineWidth: 0.5)
             }
             .accessibilityLabel(
-                validScore.map { "八字文化契合指数 \($0)，满分一百，不代表关系成功概率" }
-                    ?? "八字文化契合指数暂不可用"
+                validScore.map { String(localized: "Bazi cultural compatibility score \($0) out of 100. This is not a prediction of relationship success.") }
+                    ?? String(localized: "Bazi cultural compatibility score unavailable")
             )
     }
 }
@@ -921,7 +1043,7 @@ private struct MatchLocationSection: View {
     let theme: AppDesign
 
     private var displayText: String {
-        distance.map { "\(city) · \($0)" } ?? "\(city) · 距离暂不可用"
+        distance.map { "\(city) · \($0)" } ?? String(localized: "\(city) · Distance unavailable")
     }
 
     var body: some View {
@@ -949,7 +1071,7 @@ private struct MatchTagSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if interests.isEmpty {
-                Text("标签未填写")
+                Text("No Tags Added")
                     .font(.caption)
                     .foregroundStyle(theme.secondaryText)
             } else {
@@ -969,11 +1091,11 @@ private struct MatchTagSection: View {
                             .padding(.vertical, 5)
                             .foregroundStyle(theme.secondaryText)
                             .background(theme.surface, in: Capsule())
-                            .accessibilityLabel("另有\(hiddenCount)个标签，可在完整资料中查看")
+                            .accessibilityLabel("\(hiddenCount) more tags are available in the full profile")
                     }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("注册标签：\(interests.joined(separator: "、"))")
+                .accessibilityLabel("Profile tags: \(interests.joined(separator: ", "))")
             }
         }
     }
@@ -988,7 +1110,7 @@ private struct MatchRelationshipSection: View {
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(theme.accent)
             .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel("关系期待：\(goal)")
+            .accessibilityLabel("Relationship goal: \(goal)")
     }
 }
 
@@ -999,8 +1121,8 @@ private struct MatchSupportingDetails: View {
     let theme: AppDesign
 
     private var displayText: String {
-        let hometownText = hometown.map { "来自\($0)" } ?? "籍贯未填写"
-        let heightText = height ?? "身高未填写"
+        let hometownText = hometown.map { String(localized: "From \($0)") } ?? String(localized: "Hometown not provided")
+        let heightText = height ?? String(localized: "Height not provided")
         return [hometownText, heightText, baziSummary].joined(separator: " · ")
     }
 
@@ -1077,20 +1199,20 @@ private struct TodayView: View {
 
     var body: some View {
         if let error = store.networkError {
-            RetryState(title: "暂时无法获取推荐", message: error, theme: theme) {
+            RetryState(title: String(localized: "Recommendations Unavailable"), message: error, theme: theme) {
                 store.networkError = nil
             }
         } else if let candidate = store.visibleCandidates.first {
             ScrollView {
                 VStack(spacing: 16) {
                     if store.demoMode {
-                        Text("演示资料")
+                        Text("Demo Profiles")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(theme.accent)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     HeroProfileCard(store: store, candidate: candidate, immersive: false)
-                    Text("每日最多 5 人 · 已完成年龄、封禁、拉黑、资料与双方偏好过滤")
+                    Text("Up to 5 people daily · Filtered for age, bans, blocks, profile status, and mutual preferences")
                         .font(.caption)
                         .foregroundStyle(theme.secondaryText)
                         .multilineTextAlignment(.center)
@@ -1099,7 +1221,7 @@ private struct TodayView: View {
                 .padding(.bottom, 24)
             }
         } else {
-            EmptyState(title: "今天先到这里", message: "暂时没有符合条件的人，我们不会用虚构账号填充生产推荐。", icon: "moon.stars", theme: theme)
+            EmptyState(title: String(localized: "That's All for Today"), message: String(localized: "No eligible people are available right now. Production recommendations are never filled with fictional accounts."), icon: "moon.stars", theme: theme)
         }
     }
 }
@@ -1110,11 +1232,11 @@ private struct DiscoverView: View {
 
     var body: some View {
         if let error = store.discoverError {
-            RetryState(title: "发现加载失败", message: error, theme: theme) {
+            RetryState(title: String(localized: "Unable to Load Discover"), message: error, theme: theme) {
                 store.discoverError = nil
             }
         } else if store.discoverCandidates.isEmpty {
-            EmptyState(title: "暂无发现推荐", message: "稍后再来看看新的缘分。", icon: "sparkles", theme: theme)
+            EmptyState(title: String(localized: "No Discover Recommendations"), message: String(localized: "Check back later for new connections."), icon: "sparkles", theme: theme)
         } else {
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
@@ -1130,13 +1252,13 @@ private struct DiscoverView: View {
                             }
                     }
                     if store.discoverIsLoading {
-                        ProgressView("正在加载更多…").padding()
+                        ProgressView("Loading More…").padding()
                     }
                 }
                 .scrollTargetLayout()
             }
             .scrollTargetBehavior(.paging)
-            .accessibilityLabel("发现推荐，上下滑动切换人物")
+            .accessibilityLabel("Discover recommendations. Swipe vertically to change people.")
         }
     }
 }
@@ -1150,7 +1272,7 @@ private struct CityView: View {
         VStack(spacing: 0) {
             NavigationLink {
                 LocationPickerView(
-                    title: "选择浏览城市",
+                    title: String(localized: "Choose a City to Browse"),
                     selectedCountry: $store.currentCityCountry,
                     selectedRegion: $store.currentCityRegion,
                     selectedCityID: $store.browsingCityID,
@@ -1158,8 +1280,8 @@ private struct CityView: View {
                 )
             } label: {
                 SelectionRow(
-                    title: "正在浏览",
-                    value: store.activeBrowsingCity?.displayName ?? "选择城市",
+                    title: String(localized: "Browsing"),
+                    value: store.activeBrowsingCity?.displayName ?? String(localized: "Choose City"),
                     icon: "location.fill",
                     theme: theme
                 )
@@ -1168,9 +1290,9 @@ private struct CityView: View {
             }
 
             if store.activeBrowsingCity == nil {
-                EmptyState(title: "选择一个城市", message: "浏览筛选不会修改你的当前城市或出生城市。", icon: "map", theme: theme)
+                EmptyState(title: String(localized: "Choose a City"), message: String(localized: "The browsing filter won't change your current city or birth city."), icon: "map", theme: theme)
             } else if store.cityCandidates.isEmpty {
-                EmptyState(title: "这里暂时没有推荐", message: "没有符合资格与双方偏好的用户。", icon: "person.2.slash", theme: theme)
+                EmptyState(title: String(localized: "No Recommendations Here Yet"), message: String(localized: "No users currently meet the eligibility and mutual-preference criteria."), icon: "person.2.slash", theme: theme)
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 12) {
@@ -1241,10 +1363,10 @@ private struct HeroProfileCard: View {
 
             HStack(spacing: 20) {
                 Menu {
-                    Button("举报资料", systemImage: "exclamationmark.bubble") {
+                    Button("Report Profile", systemImage: "exclamationmark.bubble") {
                         store.reportProfile(candidate.name)
                     }
-                    Button("拉黑用户", systemImage: "hand.raised.fill", role: .destructive) {
+                    Button("Block User", systemImage: "hand.raised.fill", role: .destructive) {
                         store.blockCandidate(candidate)
                     }
                 } label: {
@@ -1253,15 +1375,15 @@ private struct HeroProfileCard: View {
                         .frame(width: 44, height: 44)
                         .background(theme.surface, in: Circle())
                 }
-                .accessibilityLabel("安全与更多操作")
+                .accessibilityLabel("Safety and more actions")
 
-                CircularActionButton(title: "略过", systemImage: "xmark", color: theme.secondaryText) {
+                CircularActionButton(title: String(localized: "Pass"), systemImage: "xmark", color: theme.secondaryText) {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                         store.skip(candidate)
                     }
                 }
 
-                CircularActionButton(title: "表达心动", systemImage: liked || candidate.isInterested ? "heart.fill" : "heart", color: theme.accent) {
+                CircularActionButton(title: String(localized: "Like"), systemImage: liked || candidate.isInterested ? "heart.fill" : "heart", color: theme.accent) {
                     liked = true
                     withAnimation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.2)) {
                         store.expressInterest(in: candidate)
@@ -1278,7 +1400,7 @@ private struct HeroProfileCard: View {
                         .foregroundStyle(theme.cultural)
                         .background(theme.surface, in: Circle())
                 }
-                .accessibilityLabel("查看匹配解释")
+                .accessibilityLabel("View match explanation")
             }
         }
         .padding(.vertical, 8)
@@ -1300,7 +1422,7 @@ private struct ProfileArtwork: View {
                             .scaledToFill()
                             .tag(index)
                             .accessibilityLabel(
-                                "\(candidate.name)的第 \(index + 1) 张照片，共 \(candidate.orderedPhotoAssetNames.count) 张"
+                                "Photo \(index + 1) of \(candidate.orderedPhotoAssetNames.count) for \(candidate.name)"
                             )
                     }
                 }
@@ -1315,7 +1437,7 @@ private struct ProfileArtwork: View {
                     ForEach(0..<4, id: \.self) { index in
                         ContactSheetPhoto(assetName: assetName, index: index)
                             .tag(index)
-                            .accessibilityLabel("\(candidate.name)的第 \(index + 1) 张照片，共 4 张")
+                            .accessibilityLabel("Photo \(index + 1) of 4 for \(candidate.name)")
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
@@ -1333,7 +1455,7 @@ private struct ProfileArtwork: View {
                         .font(.system(size: 96, weight: .light))
                         .foregroundStyle(.white.opacity(0.92))
                 }
-                .accessibilityLabel("\(candidate.name)暂无测试照片")
+                .accessibilityLabel("\(candidate.name) has no test photo")
             }
         }
     }
@@ -1426,22 +1548,22 @@ private struct CandidateDetailView: View {
 
                 CompatibilitySummary(candidate: candidate, store: store, theme: theme)
 
-                DetailSection(title: "文化解读", icon: "circle.hexagongrid", lines: candidate.explanation.cultural, theme: theme)
-                DetailSection(title: "共同之处", icon: "person.2", lines: candidate.explanation.shared, theme: theme)
-                DetailSection(title: "关系期待", icon: "heart.text.clipboard", lines: candidate.explanation.expectations, theme: theme)
-                DetailSection(title: "可以聊聊", icon: "bubble.left", lines: candidate.explanation.icebreakers, theme: theme)
+                DetailSection(title: String(localized: "Cultural Interpretation"), icon: "circle.hexagongrid", lines: candidate.explanation.cultural, theme: theme)
+                DetailSection(title: String(localized: "What You Share"), icon: "person.2", lines: candidate.explanation.shared, theme: theme)
+                DetailSection(title: String(localized: "Relationship Expectations"), icon: "heart.text.clipboard", lines: candidate.explanation.expectations, theme: theme)
+                DetailSection(title: String(localized: "Conversation Starters"), icon: "bubble.left", lines: candidate.explanation.icebreakers, theme: theme)
 
-                Menu("安全与关系操作") {
-                    Button("举报资料", systemImage: "exclamationmark.bubble") { store.reportProfile(candidate.name) }
-                    Button("略过此人", systemImage: "eye.slash") { store.skip(candidate) }
-                    Button("拉黑用户", systemImage: "hand.raised.fill", role: .destructive) { store.blockCandidate(candidate) }
+                Menu("Safety and Relationship Actions") {
+                    Button("Report Profile", systemImage: "exclamationmark.bubble") { store.reportProfile(candidate.name) }
+                    Button("Pass on This Person", systemImage: "eye.slash") { store.skip(candidate) }
+                    Button("Block User", systemImage: "hand.raised.fill", role: .destructive) { store.blockCandidate(candidate) }
                 }
                 .buttonStyle(.bordered)
             }
             .padding(AppDesign.pagePadding)
         }
         .background(theme.canvas)
-        .navigationTitle("人物资料")
+        .navigationTitle("Profile")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
     }
@@ -1478,13 +1600,13 @@ private struct PublicProfileGallery: View {
                         .resizable()
                         .scaledToFill()
                         .accessibilityLabel(
-                            "\(candidate.name)的第 \(selectedPhoto + 1) 张照片，共 \(availablePhotoIndices.count) 张"
+                            "Photo \(selectedPhoto + 1) of \(availablePhotoIndices.count) for \(candidate.name)"
                         )
                 } else if let assetName = candidate.photoAssetName,
                           availablePhotoIndices.contains(selectedPhoto) {
                     ContactSheetPhoto(assetName: assetName, index: selectedPhoto)
                         .accessibilityLabel(
-                            "\(candidate.name)的第 \(selectedPhoto + 1) 张照片，共 \(availablePhotoIndices.count) 张"
+                            "Photo \(selectedPhoto + 1) of \(availablePhotoIndices.count) for \(candidate.name)"
                         )
                 } else {
                     ProfileArtwork(candidate: candidate, theme: theme)
@@ -1497,7 +1619,7 @@ private struct PublicProfileGallery: View {
                 guard !availablePhotoIndices.isEmpty else { return }
                 isViewerPresented = true
             }
-            .accessibilityHint(availablePhotoIndices.isEmpty ? "" : "轻点全屏查看照片")
+            .accessibilityHint(availablePhotoIndices.isEmpty ? "" : String(localized: "Tap to view the photo full screen"))
 
             if availablePhotoIndices.count > 1 {
                 ScrollView(.horizontal) {
@@ -1518,7 +1640,7 @@ private struct PublicProfileGallery: View {
                                     }
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("查看第 \(index + 1) 张照片")
+                            .accessibilityLabel("View photo \(index + 1)")
                             .accessibilityAddTraits(selectedPhoto == index ? .isSelected : [])
                         }
                     }
@@ -1534,7 +1656,7 @@ private struct PublicProfileGallery: View {
                         galleryPhoto(at: index)
                             .tag(index)
                             .accessibilityLabel(
-                                "\(candidate.name)的第 \(index + 1) 张照片，共 \(availablePhotoIndices.count) 张"
+                                "Photo \(index + 1) of \(availablePhotoIndices.count) for \(candidate.name)"
                             )
                     }
                 }
@@ -1542,7 +1664,7 @@ private struct PublicProfileGallery: View {
                 .tabViewStyle(.page(indexDisplayMode: .always))
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("完成") { isViewerPresented = false }
+                        Button("Done") { isViewerPresented = false }
                             .foregroundStyle(.white)
                     }
                 }
@@ -1580,10 +1702,10 @@ private struct CompatibilitySummary: View {
                     .font(.title2.bold())
             }
             .frame(width: 78, height: 78)
-            .accessibilityLabel("文化契合指数 \(candidate.score)")
+            .accessibilityLabel("Cultural compatibility score: \(candidate.score)")
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("文化契合指数")
+                Text("Cultural Compatibility")
                     .font(.headline)
                 Text(store.interestWeightExplanation)
                     .font(.footnote)
@@ -1629,16 +1751,16 @@ private struct IncomingLikesView: View {
         NavigationStack {
             Group {
                 if store.incomingLikesIsLoading && store.incomingLikes.isEmpty {
-                    ProgressView("正在更新喜欢你的人…")
+                    ProgressView("Updating people who like you…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let error = store.incomingLikesError {
-                    RetryState(title: "暂时无法加载", message: error, theme: theme) {
+                    RetryState(title: String(localized: "Unable to Load"), message: error, theme: theme) {
                         Task { await store.refreshIncomingLikes() }
                     }
                 } else if store.incomingLikes.isEmpty {
                     EmptyState(
-                        title: "还没有收到喜欢",
-                        message: "新的喜欢会出现在这里；已撤回、已拉黑或不可用的账号不会显示。",
+                        title: String(localized: "No Likes Yet"),
+                        message: String(localized: "New likes will appear here. Withdrawn, blocked, or unavailable accounts won't be shown."),
                         icon: "heart",
                         theme: theme
                     )
@@ -1646,7 +1768,7 @@ private struct IncomingLikesView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             if store.demoMode {
-                                Label("开发演示数据", systemImage: "hammer.fill")
+                                Label("Development Demo Data", systemImage: "hammer.fill")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(theme.secondaryText)
                             }
@@ -1663,11 +1785,11 @@ private struct IncomingLikesView: View {
                             }
 
                             if store.incomingLikesIsLoading {
-                                ProgressView("正在加载更多…")
+                                ProgressView("Loading More…")
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
                             } else if !store.incomingLikesHasMore {
-                                Text("已显示全部喜欢")
+                                Text("All Likes Shown")
                                     .font(.caption)
                                     .foregroundStyle(theme.secondaryText)
                                     .frame(maxWidth: .infinity)
@@ -1680,7 +1802,7 @@ private struct IncomingLikesView: View {
                 }
             }
             .background(theme.canvas)
-            .navigationTitle("喜欢我的")
+            .navigationTitle("Likes You")
         }
     }
 }
@@ -1724,13 +1846,13 @@ private struct IncomingLikeTile: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .clipped()
-            .accessibilityLabel("查看\(item.candidate.name)的资料，\(item.candidate.age)岁，\(cityLabel)")
+            .accessibilityLabel("View \(item.candidate.name)'s profile, age \(item.candidate.age), \(cityLabel)")
             .accessibilityIdentifier("incoming-like-profile-\(item.candidate.id.uuidString)")
 
             Button {
                 store.expressInterest(in: item.candidate)
             } label: {
-                Label(item.candidate.isInterested ? "已喜欢" : "喜欢回去", systemImage: item.candidate.isInterested ? "heart.fill" : "heart")
+                Label(item.candidate.isInterested ? String(localized: "Liked") : String(localized: "Like Back"), systemImage: item.candidate.isInterested ? "heart.fill" : "heart")
                     .font(.caption.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
@@ -1738,7 +1860,7 @@ private struct IncomingLikeTile: View {
             .buttonStyle(.plain)
             .foregroundStyle(theme.accent)
             .disabled(item.candidate.isInterested)
-            .accessibilityHint(item.candidate.isInterested ? "你们已经互相表达喜欢" : "表达喜欢后将形成互相喜欢")
+            .accessibilityHint(item.candidate.isInterested ? String(localized: "You have both expressed interest") : String(localized: "Liking them will create a mutual match"))
             .accessibilityIdentifier("incoming-like-back-\(item.candidate.id.uuidString)")
         }
         .padding(6)
@@ -1759,9 +1881,9 @@ private struct CulturalProfileView: View {
         ScrollView {
             VStack(spacing: 20) {
                     SectionHeader(
-                        eyebrow: "传统文化 · 娱乐参考",
-                        title: "我的文化档案",
-                        subtitle: store.culturalProfile.isComplete ? "四柱与五行的简明文化解读" : "出生时刻未知，当前为三柱档案",
+                        eyebrow: String(localized: "Traditional Culture · For Entertainment"),
+                        title: String(localized: "My Cultural Profile"),
+                        subtitle: store.culturalProfile.isComplete ? String(localized: "A concise cultural reading of the Four Pillars and Five Elements") : String(localized: "Birth time unknown; this profile currently uses three pillars"),
                         theme: theme
                     )
 
@@ -1779,7 +1901,7 @@ private struct CulturalProfileView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("五行分布").font(.headline)
+                        Text("Five Elements").font(.headline)
                         ForEach(store.culturalProfile.elements, id: \.name) { element in
                             VStack(spacing: 5) {
                                 HStack {
@@ -1794,22 +1916,22 @@ private struct CulturalProfileView: View {
                     .premiumCard(theme: theme)
 
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("文化摘要").font(.headline)
+                        Text("Cultural Summary").font(.headline)
                         Text(store.culturalProfile.summary)
                         Divider()
-                        Label("其他用户只能看到你授权的摘要", systemImage: "lock.fill")
+                        Label("Other users can see only the summary you authorize", systemImage: "lock.fill")
                             .font(.footnote)
                             .foregroundStyle(theme.secondaryText)
                     }
                     .premiumCard(theme: theme)
 
                     VStack(alignment: .leading, spacing: 12) {
-                        Label("AI 文化洞察", systemImage: "sparkles")
+                        Label("AI Cultural Insights", systemImage: "sparkles")
                             .font(.headline)
                             .foregroundStyle(theme.cultural)
-                        Text("即将推出")
+                        Text("Coming Soon")
                             .font(.title3.bold())
-                        Text("当前功能未启用，不会调用外部 AI 或显示虚构分析。未来发送资料前会单独征得你的同意。")
+                        Text("This feature is not enabled and does not call external AI or show fabricated analysis. We will ask for your separate consent before sending data in the future.")
                             .foregroundStyle(theme.secondaryText)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1818,7 +1940,7 @@ private struct CulturalProfileView: View {
             .padding(AppDesign.pagePadding)
         }
         .background(theme.canvas)
-        .navigationTitle("文化档案")
+        .navigationTitle("Cultural Profile")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1841,22 +1963,28 @@ private struct ConversationListView: View {
         NavigationStack {
             Group {
                 if store.conversations.isEmpty {
-                    EmptyState(title: "还没有对话", message: "双方都表达兴趣后，才能开始聊天。", icon: "bubble.left.and.bubble.right", theme: theme)
+                    EmptyState(title: String(localized: "No Conversations Yet"), message: String(localized: "You can start chatting after you both express interest."), icon: "bubble.left.and.bubble.right", theme: theme)
                 } else {
                     List(store.conversations) { conversation in
                         NavigationLink {
                             ConversationView(store: store, conversationID: conversation.id)
                         } label: {
                             HStack(spacing: 14) {
-                                MiniAvatar(symbol: conversation.symbol, theme: theme)
+                                ProfileChatAvatar(
+                                    store: store,
+                                    candidate: store.candidate(for: conversation.candidateID),
+                                    isCurrentUser: false,
+                                    size: 52
+                                )
                                 VStack(alignment: .leading, spacing: 5) {
                                     HStack {
-                                        Text(conversation.name).font(.headline)
+                                        Text(store.conversationDisplayName(conversation)).font(.headline)
+                                            .lineLimit(1)
                                         if conversation.isBlocked {
-                                            Text("已拉黑").font(.caption2).foregroundStyle(theme.accent)
+                                            Text("Blocked").font(.caption2).foregroundStyle(theme.accent)
                                         }
                                     }
-                                    Text(conversation.messages.last?.text ?? "开始聊天")
+                                    Text(conversation.messages.last?.text ?? String(localized: "Start a Conversation"))
                                         .font(.subheadline)
                                         .foregroundStyle(theme.secondaryText)
                                         .lineLimit(1)
@@ -1878,7 +2006,7 @@ private struct ConversationListView: View {
                 }
             }
             .background(theme.canvas)
-            .navigationTitle("消息")
+            .navigationTitle("Messages")
         }
     }
 }
@@ -1887,50 +2015,99 @@ private struct ConversationView: View {
     let store: AppStore
     let conversationID: UUID
     @State private var draftMessage = ""
+    @State private var remarkDraft = ""
+    @State private var isRemarkEditorPresented = false
+    @State private var isVoiceMode = false
+    @State private var voiceRecorder = VoiceRecorderController()
+    @State private var voicePlayback = VoicePlaybackController()
+    @State private var voiceTranscription = VoiceTranscriptionController()
+    @State private var messageTranslation = MessageTranslationController()
+    @State private var translationConfiguration: TranslationSession.Configuration?
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(AppLanguagePreference.self) private var languagePreference
     private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
     private var conversation: Conversation? { store.conversation(for: conversationID) }
 
     var body: some View {
         VStack(spacing: 0) {
             if let conversation {
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        Text("互相尊重，认真交流")
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 16) {
+                        Text("Communicate thoughtfully and respectfully")
                             .font(.caption)
                             .foregroundStyle(theme.secondaryText)
                             .padding(.vertical, 8)
 
-                        ForEach(conversation.messages) { message in
-                            MessageBubble(message: message, theme: theme) {
-                                store.retryMessage(message.id, in: conversationID)
+                            ForEach(conversation.messages) { message in
+                                MessageBubble(
+                                message: message,
+                                store: store,
+                                candidate: store.candidate(for: conversation.candidateID),
+                                theme: theme,
+                                playback: voicePlayback,
+                                transcription: voiceTranscription,
+                                translation: messageTranslation
+                                ) {
+                                    if message.voiceAttachment == nil {
+                                        store.retryMessage(message.id, in: conversationID)
+                                    } else {
+                                        store.retryVoiceMessage(message.id, in: conversationID)
+                                    }
+                                }
+                                .id(message.id)
                             }
                         }
+                        .padding()
                     }
-                    .padding()
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: messageTranslation.states) { oldStates, newStates in
+                        guard let changedMessageID = newStates.first(where: {
+                            oldStates[$0.key] != $0.value
+                        })?.key else { return }
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(changedMessageID, anchor: .bottom)
+                        }
+                    }
                 }
-                .scrollDismissesKeyboard(.interactively)
 
                 if conversation.isMatched && !conversation.isBlocked {
                     HStack(alignment: .bottom, spacing: 10) {
-                        TextField("输入文字消息", text: $draftMessage, axis: .vertical)
-                            .lineLimit(1...4)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
                         Button {
-                            let text = draftMessage
-                            draftMessage = ""
-                            store.sendMessage(text, in: conversationID)
+                            voiceRecorder.cancelRecording()
+                            isVoiceMode.toggle()
                         } label: {
-                            Image(systemName: "arrow.up.circle.fill").font(.system(size: 34))
+                            Image(systemName: isVoiceMode ? "keyboard" : "mic.fill")
+                                .font(.title3)
+                                .frame(width: 34, height: 34)
                         }
-                        .accessibilityLabel("发送消息")
-                        .disabled(draftMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityLabel(isVoiceMode ? String(localized: "Switch to text input") : String(localized: "Switch to voice input"))
+
+                        if isVoiceMode {
+                            VoiceHoldControl(controller: voiceRecorder, theme: theme) { recording in
+                                store.sendVoiceMessage(recording, in: conversationID)
+                            }
+                        } else {
+                            TextField("Message", text: $draftMessage, axis: .vertical)
+                                .lineLimit(1...4)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
+                            Button {
+                                let text = draftMessage
+                                draftMessage = ""
+                                store.sendMessage(text, in: conversationID)
+                            } label: {
+                                Image(systemName: "arrow.up.circle.fill").font(.system(size: 34))
+                            }
+                            .accessibilityLabel("Send message")
+                            .disabled(draftMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
                     }
                     .padding()
                     .background(theme.elevated)
                 } else {
-                    Text(conversation.isBlocked ? "已拉黑，无法继续发送消息" : "已解除匹配，无法继续发送消息")
+                    Text(conversation.isBlocked ? String(localized: "This user is blocked. You can no longer send messages.") : String(localized: "This match has ended. You can no longer send messages."))
                         .font(.subheadline)
                         .foregroundStyle(theme.secondaryText)
                         .padding()
@@ -1938,57 +2115,563 @@ private struct ConversationView: View {
             }
         }
         .background(theme.canvas)
-        .navigationTitle(conversation?.name ?? "对话")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(conversation.map(store.conversationDisplayName) ?? String(localized: "Conversation"))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .frame(maxWidth: 220)
+                    .accessibilityAddTraits(.isHeader)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button("举报消息", systemImage: "exclamationmark.bubble") { store.reportMessage() }
-                    Button("解除匹配", systemImage: "heart.slash") { store.unmatch(conversationID) }
-                    Button("拉黑用户", systemImage: "hand.raised.fill", role: .destructive) { store.block(conversationID) }
+                    Button("Edit Remark", systemImage: "pencil") {
+                        guard let conversation else { return }
+                        remarkDraft = store.savedRemark(for: conversation.candidateID) ?? ""
+                        isRemarkEditorPresented = true
+                    }
+                    Button("Report Message", systemImage: "exclamationmark.bubble") { store.reportMessage() }
+                    Button("Unmatch", systemImage: "heart.slash") { store.unmatch(conversationID) }
+                    Button("Block User", systemImage: "hand.raised.fill", role: .destructive) { store.block(conversationID) }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
             }
         }
+        .alert("Edit Remark", isPresented: $isRemarkEditorPresented) {
+            TextField("Enter a remark", text: $remarkDraft)
+            Button("Save") {
+                guard let conversation else { return }
+                store.saveRemark(remarkDraft, for: conversation.candidateID)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Only you can see this remark. Clear it to restore the person's original name.")
+        }
+        .alert(item: $voiceRecorder.permissionIssue) { issue in
+            Alert(
+                title: Text(issue.title),
+                message: Text(issue.message),
+                primaryButton: issue.canOpenSettings
+                    ? .default(Text("Open Settings")) {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                    : .default(Text("OK")),
+                secondaryButton: .cancel(Text("Cancel"))
+            )
+        }
+        .alert(item: $voiceTranscription.permissionIssue) { issue in
+            Alert(
+                title: Text(issue.title),
+                message: Text(issue.message),
+                primaryButton: issue.canOpenSettings
+                    ? .default(Text("Open Settings")) {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                    : .default(Text("OK")),
+                secondaryButton: .cancel(Text("Cancel"))
+            )
+        }
+        .translationTask(translationConfiguration) { session in
+            guard let request = messageTranslation.currentRequest else { return }
+            do {
+                let availability = LanguageAvailability()
+                let status = await availability.status(
+                    from: request.target.sourceLanguage,
+                    to: request.target.localeLanguage
+                )
+                guard status != .unsupported else {
+                    messageTranslation.fail(request, message: String(localized: "This device doesn't support translation for this language pair."))
+                    return
+                }
+                let response = try await session.translate(request.sourceText)
+                messageTranslation.complete(
+                    request,
+                    translatedText: response.targetText,
+                    ownerUserID: store.currentUserID
+                )
+            } catch {
+                messageTranslation.fail(request, message: String(localized: "Translation failed. Check your network connection or language download, then try again."))
+            }
+        }
+        .onChange(of: messageTranslation.currentRequest) { _, request in
+            guard let request else {
+                translationConfiguration = nil
+                return
+            }
+            let target = request.target.localeLanguage
+            let source = request.target.sourceLanguage
+            if translationConfiguration?.target == target,
+               translationConfiguration?.source == source {
+                translationConfiguration?.invalidate()
+            } else {
+                translationConfiguration = TranslationSession.Configuration(source: source, target: target)
+            }
+        }
+        .onChange(of: languagePreference.selectedLanguage) { _, language in
+            messageTranslation.languageDidChange(to: language, ownerUserID: store.currentUserID)
+        }
         .onAppear { store.markRead(conversationID) }
+        .onDisappear {
+            voiceRecorder.cancelRecording()
+            voicePlayback.stop()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                voiceRecorder.cancelRecording()
+                voicePlayback.stop()
+            }
+        }
     }
 }
 
 private struct MessageBubble: View {
+    @Environment(AppLanguagePreference.self) private var languagePreference
     let message: ChatMessage
+    let store: AppStore
+    let candidate: Candidate?
     let theme: AppDesign
+    let playback: VoicePlaybackController
+    let transcription: VoiceTranscriptionController
+    let translation: MessageTranslationController
     let retry: () -> Void
 
     var body: some View {
-        HStack {
+        HStack(alignment: .top, spacing: 8) {
             if message.isMine { Spacer(minLength: 48) }
-            VStack(alignment: message.isMine ? .trailing : .leading, spacing: 4) {
-                Text(message.text)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .foregroundStyle(message.isMine ? .white : theme.primaryText)
-                    .background(message.isMine ? theme.cultural : theme.surface, in: RoundedRectangle(cornerRadius: 18))
+            if !message.isMine {
+                ProfileChatAvatar(store: store, candidate: candidate, isCurrentUser: false, size: 32)
+            }
+            VStack(alignment: message.isMine ? .trailing : .leading, spacing: 0) {
+                messageContent
+                transcriptContent
+                translationContent
                 HStack(spacing: 6) {
                     Text(message.timestamp, format: .dateTime.hour().minute())
-                    if message.isMine { Text(message.delivery.rawValue) }
+                    if message.isMine { Text(message.delivery.title) }
                 }
+                .padding(.top, 4)
                 .font(.caption2)
                 .foregroundStyle(theme.secondaryText)
                 if message.delivery == .failed {
-                    Button("发送失败，点按重试", action: retry)
+                    Button("Failed to Send · Tap to Retry", action: retry)
                         .font(.caption)
                         .foregroundStyle(theme.accent)
                 }
             }
+            if message.isMine {
+                ProfileChatAvatar(store: store, candidate: nil, isCurrentUser: true, size: 32)
+            }
             if !message.isMine { Spacer(minLength: 48) }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(message.senderName)：\(message.text)，\(message.delivery.rawValue)")
+        .accessibilityLabel("\(message.senderName): \(message.text), \(message.delivery.title)")
+        .onChange(of: transcription.state(for: message.id, ownerUserID: store.currentUserID).transcript) { _, transcript in
+            guard let transcript else { return }
+            translation.consumeTranscriptRequest(
+                messageID: message.id,
+                transcript: transcript,
+                ownerUserID: store.currentUserID
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var messageContent: some View {
+        if let attachment = message.voiceAttachment {
+            HStack(spacing: 10) {
+                Image(systemName: playback.activeMessageID == message.id && playback.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: "waveform")
+                Text(voiceDuration(attachment.duration))
+                    .monospacedDigit()
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .foregroundStyle(message.isMine ? .white : theme.primaryText)
+            .background(message.isMine ? theme.cultural : theme.surface, in: RoundedRectangle(cornerRadius: 18))
+            .contentShape(RoundedRectangle(cornerRadius: 18))
+            .onTapGesture {
+                playVoiceMessage(attachment)
+            }
+            .accessibilityLabel("Voice message, duration \(voiceDuration(attachment.duration))")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { playVoiceMessage(attachment) }
+            .contextMenu {
+                let state = transcription.state(for: message.id, ownerUserID: store.currentUserID)
+                if state.transcript != nil {
+                    Button(state.isVisible ? String(localized: "Hide Text") : String(localized: "Show Text"), systemImage: state.isVisible ? "text.badge.minus" : "text.badge.plus") {
+                        if state.isVisible {
+                            transcription.hide(messageID: message.id, ownerUserID: store.currentUserID)
+                        } else {
+                            transcription.show(messageID: message.id, ownerUserID: store.currentUserID)
+                        }
+                    }
+                    transcriptionLanguageRetryMenu(attachment)
+                } else {
+                    Button(state.errorMessage == nil ? String(localized: "Convert to Text") : String(localized: "Retry Transcription"), systemImage: "text.bubble") {
+                        transcribe(attachment, language: .automatic)
+                    }
+                    .disabled(state.isTranscribing)
+                    if state.errorMessage != nil {
+                        transcriptionLanguageRetryMenu(attachment)
+                    }
+                }
+                translationMenu(attachment: attachment)
+            }
+        } else {
+            Text(message.text)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .foregroundStyle(message.isMine ? .white : theme.primaryText)
+                .background(message.isMine ? theme.cultural : theme.surface, in: RoundedRectangle(cornerRadius: 18))
+                .fixedSize(horizontal: false, vertical: true)
+                .contextMenu {
+                    translationMenu(sourceText: message.text)
+                }
+        }
+    }
+
+    private func playVoiceMessage(_ attachment: VoiceMessageAttachment) {
+        guard let url = store.voiceAudioURL(for: attachment) else {
+            store.toastMessage = String(localized: "The voice-message file is unavailable.")
+            return
+        }
+        Task {
+            do {
+                try await playback.toggle(messageID: message.id, url: url)
+            } catch {
+                store.toastMessage = String(localized: "Voice playback failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func transcriptionLanguageRetryMenu(_ attachment: VoiceMessageAttachment) -> some View {
+        Menu("Retry in Another Language", systemImage: "character.bubble") {
+            Button("中文（普通话）") {
+                transcribe(attachment, language: .mandarin, replacingCached: true)
+            }
+            Button("English") {
+                transcribe(attachment, language: .english, replacingCached: true)
+            }
+        }
+    }
+
+    private func transcribe(
+        _ attachment: VoiceMessageAttachment,
+        language: VoiceTranscriptionLanguage,
+        replacingCached: Bool = false
+    ) {
+        transcription.transcribe(
+            messageID: message.id,
+            audioURL: store.voiceAudioURL(for: attachment),
+            ownerUserID: store.currentUserID,
+            language: language,
+            replacingCached: replacingCached
+        )
+    }
+
+    @ViewBuilder
+    private func translationMenu(attachment: VoiceMessageAttachment) -> some View {
+        if let transcript = transcription.state(for: message.id, ownerUserID: store.currentUserID).transcript {
+            translationMenu(sourceText: transcript, voiceTranscript: true)
+        } else {
+            Button("Translate", systemImage: "character.book.closed") {
+                requestTranslationAfterTranscription(
+                    attachment,
+                    target: MessageTranslationTarget(appLanguage: languagePreference.selectedLanguage)
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func translationMenu(sourceText: String, voiceTranscript: Bool = false) -> some View {
+        let preferredTarget = MessageTranslationTarget(appLanguage: languagePreference.selectedLanguage)
+        let selectedTarget = translation.activeTarget(for: message.id, fallback: preferredTarget)
+        let state = translation.state(
+            for: message.id,
+            sourceText: sourceText,
+            target: selectedTarget,
+            ownerUserID: store.currentUserID
+        )
+        if state.translatedText != nil || state.sourceAlreadyMatchesTarget {
+            Button(state.isVisible ? String(localized: "Hide Translation") : String(localized: "Show Translation"), systemImage: state.isVisible ? "text.badge.minus" : "text.badge.plus") {
+                if state.isVisible {
+                    translation.hide(messageID: message.id, sourceText: sourceText, target: selectedTarget, ownerUserID: store.currentUserID)
+                } else {
+                    translation.show(messageID: message.id, sourceText: sourceText, target: selectedTarget, ownerUserID: store.currentUserID)
+                }
+            }
+        } else {
+            Button(state.errorMessage == nil ? String(localized: "Translate") : String(localized: "Retry Translation"), systemImage: "character.book.closed") {
+                requestTranslation(sourceText, target: preferredTarget, voiceTranscript: voiceTranscript)
+            }
+            .disabled(state.isTranslating)
+        }
+    }
+
+    private func requestTranslation(
+        _ sourceText: String,
+        target: MessageTranslationTarget,
+        voiceTranscript: Bool
+    ) {
+        if voiceTranscript {
+            transcription.show(messageID: message.id, ownerUserID: store.currentUserID)
+        }
+        translation.request(
+            messageID: message.id,
+            sourceText: sourceText,
+            target: target,
+            ownerUserID: store.currentUserID
+        )
+    }
+
+    private func requestTranslationAfterTranscription(
+        _ attachment: VoiceMessageAttachment,
+        target: MessageTranslationTarget
+    ) {
+        translation.requestAfterTranscription(messageID: message.id, target: target)
+        transcribe(attachment, language: .automatic)
+    }
+
+    @ViewBuilder
+    private var transcriptContent: some View {
+        if message.voiceAttachment != nil {
+            let state = transcription.state(for: message.id, ownerUserID: store.currentUserID)
+            if state.isTranscribing {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Transcribing…")
+                }
+                .font(.caption)
+                .foregroundStyle(theme.secondaryText)
+                .padding(.top, 7)
+            } else if let transcript = state.transcript, state.isVisible {
+                VStack(alignment: message.isMine ? .trailing : .leading, spacing: 4) {
+                    Text(transcript)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.primaryText)
+                        .multilineTextAlignment(message.isMine ? .trailing : .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Hide Text") {
+                        transcription.hide(messageID: message.id, ownerUserID: store.currentUserID)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(theme.secondaryText)
+                }
+                .frame(maxWidth: 250, alignment: message.isMine ? .trailing : .leading)
+                .padding(.top, 7)
+            } else if let errorMessage = state.errorMessage {
+                VStack(alignment: message.isMine ? .trailing : .leading, spacing: 4) {
+                    Text(errorMessage)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Retry Transcription") {
+                        guard let attachment = message.voiceAttachment else { return }
+                        transcribe(attachment, language: .automatic)
+                    }
+                    .foregroundStyle(theme.accent)
+                }
+                .font(.caption)
+                .foregroundStyle(theme.secondaryText)
+                .frame(maxWidth: 250, alignment: message.isMine ? .trailing : .leading)
+                .padding(.top, 7)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var translationContent: some View {
+        if let sourceText = translationSourceText {
+            let preferredTarget = MessageTranslationTarget(appLanguage: languagePreference.selectedLanguage)
+            let selectedTarget = translation.activeTarget(for: message.id, fallback: preferredTarget)
+            let state = translation.state(
+                for: message.id,
+                sourceText: sourceText,
+                target: selectedTarget,
+                ownerUserID: store.currentUserID
+            )
+            MessageTranslationContent(
+                state: state,
+                fallbackTarget: selectedTarget,
+                isMine: message.isMine,
+                theme: theme,
+                onHide: {
+                    translation.hide(messageID: message.id, sourceText: sourceText, target: state.target ?? selectedTarget, ownerUserID: store.currentUserID)
+                },
+                onRetry: {
+                    requestTranslation(sourceText, target: state.target ?? selectedTarget, voiceTranscript: message.voiceAttachment != nil)
+                }
+            )
+        }
+    }
+
+    private var translationSourceText: String? {
+        if message.voiceAttachment != nil {
+            return transcription.state(for: message.id, ownerUserID: store.currentUserID).transcript
+        }
+        return message.text
+    }
+
+    private func voiceDuration(_ duration: TimeInterval) -> String {
+        let seconds = max(1, Int(duration.rounded()))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+private struct MessageTranslationContent: View {
+    let state: MessageTranslationState
+    let fallbackTarget: MessageTranslationTarget
+    let isMine: Bool
+    let theme: AppDesign
+    let onHide: () -> Void
+    let onRetry: () -> Void
+
+    var body: some View {
+        if state.isVisible || state.isTranslating || state.errorMessage != nil {
+            VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
+                Text("Translation · \((state.target ?? fallbackTarget).indicator)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+                if state.isTranslating {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Translating…")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryText)
+                } else if let translatedText = state.translatedText {
+                    Text(translatedText)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.primaryText)
+                        .multilineTextAlignment(isMine ? .trailing : .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Hide Translation", action: onHide)
+                        .font(.caption2)
+                        .foregroundStyle(theme.secondaryText)
+                } else if state.sourceAlreadyMatchesTarget {
+                    Text("The original is already in the selected language")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                    Button("Hide Translation", action: onHide)
+                        .font(.caption2)
+                        .foregroundStyle(theme.secondaryText)
+                } else if let errorMessage = state.errorMessage {
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Retry Translation", action: onRetry)
+                        .font(.caption)
+                        .foregroundStyle(theme.accent)
+                }
+            }
+            .frame(maxWidth: 250, alignment: isMine ? .trailing : .leading)
+            .padding(.top, 7)
+        }
+    }
+}
+
+private struct VoiceHoldControl: View {
+    let controller: VoiceRecorderController
+    let theme: AppDesign
+    let onSend: (RecordedVoice) -> Void
+    @State private var gestureID: UUID?
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(statusText)
+                .font(.caption)
+                .foregroundStyle(controller.isCancelling ? theme.accent : theme.secondaryText)
+                .lineLimit(1)
+            Text(controller.isRecording ? String(localized: "Release to Send · Slide Up to Cancel") : String(localized: "Hold to Talk"))
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
+                .background(controlBackground, in: RoundedRectangle(cornerRadius: 18))
+                .foregroundStyle(controller.isRecording ? .white : theme.primaryText)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            if gestureID == nil {
+                                let id = controller.startGesture()
+                                gestureID = id
+                                Task { await controller.beginGesture(id) }
+                            }
+                            controller.updateCancellation(translationHeight: value.translation.height)
+                        }
+                        .onEnded { _ in
+                            guard let id = gestureID else { return }
+                            gestureID = nil
+                            if let recording = controller.finishGesture(id) {
+                                onSend(recording)
+                            }
+                        }
+                )
+                .accessibilityLabel("Hold to talk")
+        }
+    }
+
+    private var statusText: String {
+        if controller.isCancelling { return String(localized: "Release to Cancel") }
+        if controller.isRecording { return String(format: String(localized: "Recording %.1f seconds"), controller.elapsed) }
+        return controller.statusMessage ?? String(localized: "Hold to record. Slide up to cancel.")
+    }
+
+    private var controlBackground: Color {
+        if controller.isCancelling { return theme.accent }
+        if controller.isRecording { return theme.cultural }
+        return theme.surface
+    }
+}
+
+private struct ProfileChatAvatar: View {
+    let store: AppStore
+    let candidate: Candidate?
+    let isCurrentUser: Bool
+    let size: CGFloat
+    private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
+
+    var body: some View {
+        Group {
+            if isCurrentUser {
+                CurrentUserAvatar(store: store)
+            } else if let candidate,
+                      candidate.orderedPhotoAssetNames.indices.contains(candidate.primaryPhotoIndex) {
+                Image(candidate.orderedPhotoAssetNames[candidate.primaryPhotoIndex])
+                    .resizable()
+                    .scaledToFill()
+            } else if let candidate,
+                      let assetName = candidate.photoAssetName,
+                      candidate.photoCount > candidate.primaryPhotoIndex {
+                ContactSheetPhoto(assetName: assetName, index: candidate.primaryPhotoIndex)
+            } else {
+                ZStack {
+                    Circle().fill(theme.cultural)
+                    Image(systemName: candidate?.symbol ?? "person.fill")
+                        .foregroundStyle(.white)
+                        .font(.system(size: size * 0.38, weight: .semibold))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay { Circle().stroke(theme.separator, lineWidth: 0.5) }
+        .accessibilityHidden(true)
     }
 }
 
 private struct AccountView: View {
     @Bindable var store: AppStore
+    @Environment(AppLanguagePreference.self) private var languagePreference
     private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
 
     var body: some View {
@@ -1996,17 +2679,11 @@ private struct AccountView: View {
             Form {
                 Section {
                     HStack(spacing: 14) {
-                        if let primary = store.publicProfile.photos.first(where: \.isPrimary) {
-                            ManagedPhotoImage(store: store, photo: primary, thumbnail: true)
-                                .frame(width: 48, height: 48)
-                                .clipShape(Circle())
-                        } else {
-                            MiniAvatar(symbol: "person.fill", theme: theme)
-                        }
+                        AvatarEditorControl(store: store, showsDescription: false, avatarSize: 48)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(store.draft.nickname.isEmpty ? "演示用户" : store.draft.nickname)
+                            Text(store.draft.nickname.isEmpty ? String(localized: "Demo User") : store.draft.nickname)
                                 .font(.headline)
-                            Text(LocationCatalog.city(id: store.draft.cityID)?.displayName ?? "尚未选择城市")
+                            Text(LocationCatalog.city(id: store.draft.cityID)?.displayName ?? String(localized: "No city selected"))
                                 .font(.caption)
                                 .foregroundStyle(theme.secondaryText)
                         }
@@ -2014,23 +2691,17 @@ private struct AccountView: View {
                     .padding(.vertical, 6)
                 }
 
-                Section("我的资料") {
+                Section("My Profile") {
                     NavigationLink {
                         CulturalProfileView(store: store)
                     } label: {
-                        Label("文化档案", systemImage: "circle.hexagongrid")
+                        Label("Cultural Profile", systemImage: "circle.hexagongrid")
                     }
                     .accessibilityIdentifier("account-cultural-profile")
                     NavigationLink {
-                        PhotoManagementView(store: store)
-                    } label: {
-                        LabeledContent("照片管理", value: store.publicProfile.photos.isEmpty ? "添加照片" : "\(store.publicProfile.photos.count) 张")
-                    }
-                    NavigationLink("编辑资料") {
                         EditPublicProfileView(store: store)
-                    }
-                    NavigationLink("公开资料预览") {
-                        MyPublicProfileView(store: store)
+                    } label: {
+                        LabeledContent("Edit Profile", value: "\(store.publicProfile.photos.count)/\(ProfileMediaConfiguration.maximumPhotoCount)")
                     }
                     if !store.publicProfile.introduction.isEmpty {
                         Text(store.publicProfile.introduction)
@@ -2040,8 +2711,8 @@ private struct AccountView: View {
                     }
                 }
 
-                Section("外观") {
-                    Picker("外观模式", selection: $store.appearanceMode) {
+                Section("Appearance") {
+                    Picker("Appearance", selection: $store.appearanceMode) {
                         ForEach(AppearanceMode.allCases) { mode in
                             Label(mode.title, systemImage: mode.systemImage).tag(mode)
                         }
@@ -2049,58 +2720,105 @@ private struct AccountView: View {
                     .pickerStyle(.inline)
                 }
 
-                Section("登录与账号连接") {
-                    LabeledContent("当前登录", value: store.authenticatedProvider == .weChat ? "微信" : "Apple 或演示账户")
-                    Button(store.isWeChatLinked ? "微信已绑定" : "连接微信账号") { store.linkWeChat() }
+                Section {
+                    NavigationLink {
+                        SettingsView(preference: languagePreference, mode: store.appearanceMode)
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                }
+
+                Section("Sign-In and Linked Accounts") {
+                    LabeledContent("Signed In With", value: store.authenticatedProvider == .weChat ? String(localized: "WeChat") : String(localized: "Apple or Demo Account"))
+                    Button(store.isWeChatLinked ? String(localized: "WeChat Linked") : String(localized: "Link WeChat Account")) { store.linkWeChat() }
                         .disabled(store.isWeChatLinked || store.isLoading)
-                    Text("绑定前会验证两个账户，不按昵称或头像自动合并。")
+                    Text("Both accounts are verified before linking. Accounts are never merged automatically based on a nickname or avatar.")
                         .font(.caption)
                         .foregroundStyle(theme.secondaryText)
                 }
 
-                Section("隐私与安全") {
-                    Toggle("仅分享已授权的文化摘要", isOn: $store.privacySummaryOnly)
-                    LabeledContent("私密生辰资料", value: "仅本人可见")
+                Section("Privacy and Safety") {
+                    Toggle("Share Only Authorized Cultural Summaries", isOn: $store.privacySummaryOnly)
+                    LabeledContent("Private Birth Details", value: String(localized: "Only You"))
                     NavigationLink {
                         BlockedUsersView(store: store)
                     } label: {
-                        LabeledContent("已拉黑用户", value: "\(store.blockedCandidates.count)")
+                        LabeledContent("Blocked Users", value: "\(store.blockedCandidates.count)")
                     }
-                    NavigationLink("隐私政策") {
-                        PolicyView(title: "隐私政策", text: "[隐私政策 URL]", mode: store.appearanceMode)
+                    NavigationLink("Privacy Policy") {
+                        PolicyView(title: String(localized: "Privacy Policy"), text: String(localized: "[Privacy Policy URL]"), mode: store.appearanceMode)
                     }
-                    NavigationLink("服务条款") {
-                        PolicyView(title: "服务条款", text: "[服务条款 URL]", mode: store.appearanceMode)
+                    NavigationLink("Terms of Service") {
+                        PolicyView(title: String(localized: "Terms of Service"), text: String(localized: "[Terms of Service URL]"), mode: store.appearanceMode)
                     }
-                    NavigationLink("社区规范") {
-                        PolicyView(title: "社区规范", text: "禁止骚扰、歧视、色情、欺诈与威胁；举报将进入审核流程。", mode: store.appearanceMode)
+                    NavigationLink("Community Guidelines") {
+                        PolicyView(title: String(localized: "Community Guidelines"), text: String(localized: "Harassment, discrimination, sexual content, fraud, and threats are prohibited. Reports will be reviewed."), mode: store.appearanceMode)
                     }
                 }
 
-                Section("支持") {
-                    LabeledContent("客户支持", value: store.supportAddress)
+                Section("Support") {
+                    LabeledContent("Customer Support", value: store.supportAddress)
                 }
 
-                Section("账户") {
-                    Button("退出登录") {
+                Section("Account") {
+                    Button("Sign Out") {
                         store.isSignedIn = false
                         store.onboardingStep = .welcome
                     }
-                    Button("删除账户与关联数据", role: .destructive) {
+                    Button("Delete Account and Associated Data", role: .destructive) {
                         store.showDeleteConfirmation = true
                     }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(theme.canvas)
-            .navigationTitle("我的")
-            .confirmationDialog("确认删除账户？", isPresented: $store.showDeleteConfirmation, titleVisibility: .visible) {
-                Button("删除账户与所有本地数据", role: .destructive) { store.deleteAccount() }
-                Button("取消", role: .cancel) {}
+            .navigationTitle("Me")
+            .confirmationDialog("Delete Your Account?", isPresented: $store.showDeleteConfirmation, titleVisibility: .visible) {
+                Button("Delete Account and All Local Data", role: .destructive) { store.deleteAccount() }
+                Button("Cancel", role: .cancel) {}
             } message: {
-                Text("生产版会由服务器级联删除公开资料、私密生辰、匹配和消息。")
+                Text("In production, the server will also delete your public profile, private birth details, matches, and messages.")
             }
         }
+    }
+}
+
+private struct SettingsView: View {
+    @Bindable var preference: AppLanguagePreference
+    let mode: AppearanceMode
+    private var theme: AppDesign { AppDesign(mode: mode) }
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(AppLanguage.allCases) { language in
+                    Button {
+                        preference.selectedLanguage = language
+                    } label: {
+                        HStack {
+                            Text(verbatim: language.nativeDisplayName)
+                                .foregroundStyle(theme.primaryText)
+                            Spacer()
+                            if preference.selectedLanguage == language {
+                                Image(systemName: "checkmark")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(theme.accent)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(preference.selectedLanguage == language ? .isSelected : [])
+                }
+            } header: {
+                Text("Language")
+            } footer: {
+                Text("The selected language applies immediately throughout KKT and is used as the target for requested message translations.")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(theme.canvas)
+        .navigationTitle("Settings")
     }
 }
 
@@ -2112,7 +2830,7 @@ private struct BlockedUsersView: View {
     var body: some View {
         Group {
             if store.blockedCandidates.isEmpty {
-                ContentUnavailableView("暂无已拉黑用户", systemImage: "person.crop.circle.badge.checkmark", description: Text("拉黑后，对方会立即从今日缘分、发现和同城中移除。"))
+                ContentUnavailableView("No Blocked Users", systemImage: "person.crop.circle.badge.checkmark", description: Text("Blocked users are immediately removed from today's matches, Discover, and nearby browsing."))
             } else {
                 List(store.blockedCandidates) { candidate in
                     HStack(spacing: 12) {
@@ -2122,7 +2840,7 @@ private struct BlockedUsersView: View {
                             Text(candidate.city).font(.caption).foregroundStyle(theme.secondaryText)
                         }
                         Spacer()
-                        Button("解除拉黑") { candidateToUnblock = candidate }
+                        Button("Unblock") { candidateToUnblock = candidate }
                             .buttonStyle(.bordered)
                             .disabled(store.pendingBlockCandidateIDs.contains(candidate.id))
                     }
@@ -2131,18 +2849,18 @@ private struct BlockedUsersView: View {
             }
         }
         .background(theme.canvas)
-        .navigationTitle("已拉黑用户")
-        .confirmationDialog("解除对方的拉黑？", isPresented: Binding(
+        .navigationTitle("Blocked Users")
+        .confirmationDialog("Unblock This User?", isPresented: Binding(
             get: { candidateToUnblock != nil },
             set: { if !$0 { candidateToUnblock = nil } }
         ), titleVisibility: .visible) {
-            Button("解除拉黑") {
+            Button("Unblock") {
                 if let candidateToUnblock { store.unblock(candidateToUnblock) }
                 candidateToUnblock = nil
             }
-            Button("取消", role: .cancel) { candidateToUnblock = nil }
+            Button("Cancel", role: .cancel) { candidateToUnblock = nil }
         } message: {
-            Text("不会自动恢复以前的匹配或消息权限。若对方仍拉黑你，双方仍会互相排除。")
+            Text("Previous matches and messaging access won't be restored automatically. If they still have you blocked, you will continue to be excluded from each other.")
         }
     }
 }
@@ -2156,8 +2874,8 @@ private struct PolicyView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                InlineNotice(icon: "exclamationmark.triangle.fill", title: "发布前必须替换", text: text, theme: theme)
-                Text("此页面用于验证导航和可访问性，不构成正式法律文本。")
+                InlineNotice(icon: "exclamationmark.triangle.fill", title: String(localized: "Replace Before Release"), text: text, theme: theme)
+                Text("This page validates navigation and accessibility only. It is not final legal text.")
                     .foregroundStyle(theme.secondaryText)
             }
             .padding()
@@ -2208,7 +2926,7 @@ private struct ProfilePlaceholder: View {
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .clipShape(RoundedRectangle(cornerRadius: 20))
-        .accessibilityLabel("个人照片占位区域")
+        .accessibilityLabel("Profile photo placeholder")
     }
 }
 
@@ -2298,7 +3016,7 @@ private struct RetryState: View {
         } description: {
             Text(message)
         } actions: {
-            Button("重试", action: retry)
+            Button("Retry", action: retry)
                 .buttonStyle(.borderedProminent)
         }
         .foregroundStyle(theme.primaryText)

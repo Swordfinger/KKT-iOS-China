@@ -283,6 +283,42 @@ struct MatchCardDataTests {
         #expect(try repository.load(ownerUserID: "owner").photos.count == 1)
     }
 
+    @Test("公开照片总数最多五张")
+    func publicPhotoLimit() throws {
+        let (repository, root) = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var profile = EditablePublicProfile.empty
+        for color in [UIColor.red, .blue, .green, .orange, .purple] {
+            profile = try repository.importPhoto(data: imageData(color: color), ownerUserID: "owner", existing: profile)
+        }
+
+        #expect(profile.photos.count == ProfileMediaConfiguration.maximumPhotoCount)
+        #expect(throws: ProfileStorageError.self) {
+            _ = try repository.importPhoto(data: imageData(color: .yellow), ownerUserID: "owner", existing: profile)
+        }
+        #expect(try repository.load(ownerUserID: "owner") == profile)
+    }
+
+    @Test("头像独立于五张公开照片并可持久化替换")
+    func avatarPersistenceAndReplacement() throws {
+        let (repository, root) = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var profile = EditablePublicProfile.empty
+        for color in [UIColor.red, .blue, .green, .orange, .purple] {
+            profile = try repository.importPhoto(data: imageData(color: color), ownerUserID: "owner", existing: profile)
+        }
+        profile = try repository.importAvatar(data: imageData(color: .cyan), ownerUserID: "owner", existing: profile)
+        let firstAvatarID = try #require(profile.avatar?.id)
+        #expect(profile.photos.count == 5)
+
+        profile = try repository.importAvatar(data: imageData(color: .magenta), ownerUserID: "owner", existing: profile)
+        #expect(profile.avatar?.id != firstAvatarID)
+        #expect(profile.photos.count == 5)
+        #expect(try repository.load(ownerUserID: "owner") == profile)
+    }
+
     @Test("个人介绍校验、保存和取消语义")
     func introductionPersistence() throws {
         let (repository, root) = try makeRepository()
@@ -311,6 +347,82 @@ struct MatchCardDataTests {
         #expect(throws: ProfileStorageError.self) {
             _ = try repository.deletePhoto(profile.photos[0].id, ownerUserID: "attacker", existing: profile)
         }
+        #expect(throws: ProfileStorageError.self) {
+            _ = try repository.setPrimary(profile.photos[0].id, ownerUserID: "attacker", existing: profile)
+        }
+        #expect(throws: ProfileStorageError.self) {
+            _ = try repository.saveIntroduction("篡改", ownerUserID: "attacker", existing: profile)
+        }
+        #expect(throws: ProfileStorageError.self) {
+            _ = try repository.importAvatar(data: imageData(color: .cyan), ownerUserID: "attacker", existing: profile)
+        }
         #expect(try repository.load(ownerUserID: "owner").photos.count == 1)
+    }
+
+    @Test("会话备注会修剪、清空并按账号隔离持久化")
+    func conversationRemarkPersistenceAndIsolation() throws {
+        let candidate = try #require(Candidate.demoCandidates.first)
+        let conversation = Conversation(
+            id: UUID(),
+            candidateID: candidate.id,
+            name: candidate.name,
+            symbol: candidate.symbol,
+            messages: [],
+            unreadCount: 0,
+            isBlocked: false,
+            isMatched: true
+        )
+        let accountA = "remark-test-a-\(UUID().uuidString)"
+        let accountB = "remark-test-b-\(UUID().uuidString)"
+        defer {
+            UserDefaults.standard.removeObject(forKey: "conversationRemarks.\(accountA)")
+            UserDefaults.standard.removeObject(forKey: "conversationRemarks.\(accountB)")
+        }
+
+        let store = AppStore()
+        store.currentUserID = accountA
+        store.saveRemark("  很长但私人的备注  ", for: candidate.id)
+        #expect(store.conversationDisplayName(conversation) == "很长但私人的备注")
+
+        let relaunchedStore = AppStore()
+        relaunchedStore.currentUserID = accountA
+        #expect(relaunchedStore.conversationDisplayName(conversation) == "很长但私人的备注")
+
+        relaunchedStore.currentUserID = accountB
+        #expect(relaunchedStore.conversationDisplayName(conversation) == candidate.name)
+
+        relaunchedStore.currentUserID = accountA
+        relaunchedStore.saveRemark("  \n ", for: candidate.id)
+        #expect(relaunchedStore.conversationDisplayName(conversation) == candidate.name)
+    }
+
+    @Test("语音文件、元数据、状态和账号隔离可持久化")
+    func voiceMessagePersistenceAndIsolation() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "voice-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = LocalVoiceMessageRepository(rootURL: root)
+        let candidateID = UUID()
+        let messageID = UUID()
+        let source = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).m4a")
+        try Data([0, 1, 2, 3]).write(to: source)
+
+        let attachment = try repository.saveRecording(
+            source,
+            duration: 2.4,
+            messageID: messageID,
+            candidateID: candidateID,
+            senderName: "测试用户",
+            ownerUserID: "voice-owner-a"
+        )
+        #expect(repository.audioURL(for: attachment, ownerUserID: "voice-owner-a") != nil)
+        #expect(repository.audioURL(for: attachment, ownerUserID: "voice-owner-b") == nil)
+        #expect(repository.messages(candidateID: candidateID, ownerUserID: "voice-owner-a").first?.id == messageID)
+        #expect(repository.messages(candidateID: candidateID, ownerUserID: "voice-owner-b").isEmpty)
+
+        try repository.updateDelivery(.failed, messageID: messageID, ownerUserID: "voice-owner-a")
+        #expect(repository.messages(candidateID: candidateID, ownerUserID: "voice-owner-a").first?.delivery == .failed)
+        try repository.updateDelivery(.sent, messageID: messageID, ownerUserID: "voice-owner-a")
+        #expect(repository.messages(candidateID: candidateID, ownerUserID: "voice-owner-a").first?.delivery == .sent)
     }
 }

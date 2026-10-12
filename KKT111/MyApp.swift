@@ -1,9 +1,13 @@
 import SwiftUI
 
-@main struct MyApp: App {
+@main struct KKTApp: App {
+    @State private var languagePreference = AppLanguagePreference()
+
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environment(languagePreference)
+                .environment(\.locale, languagePreference.locale)
         }
     }
 }

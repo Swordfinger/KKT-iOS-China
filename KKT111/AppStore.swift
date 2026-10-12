@@ -21,7 +21,7 @@ final class AppStore {
     #else
     var demoMode = false
     #endif
-    var supportAddress = "[待配置支持邮箱]"
+    var supportAddress = String(localized: "[Support email not configured]", defaultValue: "[待配置支持邮箱]", comment: "Placeholder support email")
     var showDeleteConfirmation = false
     var isSignedIn = false
     var authenticatedProvider: AuthenticationProvider?
@@ -34,9 +34,11 @@ final class AppStore {
     var publicProfile: EditablePublicProfile = .empty
     var pendingProfileUploads: [PendingProfileUpload] = []
     var isProfileSaving = false
+    private var remarkRevision = 0
 
     private let profileRepository = LocalProfileRepository()
     private let incomingLikeRepository = LocalIncomingLikeRepository()
+    private let voiceMessageRepository = LocalVoiceMessageRepository()
 
     var appearanceMode: AppearanceMode {
         didSet {
@@ -60,6 +62,7 @@ final class AppStore {
     var selectedMatchCandidateID: UUID?
     var deckDismissedCandidateIDs: Set<UUID> = []
     var recommendationActionError: String?
+    var matchingPreferences = MatchingPreferences.defaultValue
     var simulatedRecommendationFailureIDs: Set<UUID> = []
     var incomingLikeRecords: [IncomingLikeRecord] = []
     var incomingLikesPage = 1
@@ -80,6 +83,7 @@ final class AppStore {
         ) ?? .day
 
         restoreBlocks()
+        restoreMatchingPreferences()
         invalidateStaleBaziCache()
 
         if CommandLine.arguments.contains("--reset-test-data") {
@@ -108,6 +112,7 @@ final class AppStore {
         ) ?? .day
 
         restoreBlocks()
+        restoreMatchingPreferences()
         invalidateStaleBaziCache()
 
         migrateLegacyLocations()
@@ -130,6 +135,30 @@ final class AppStore {
             selectCurrentCity(city)
         }
         culturalProfile = .demo
+        if CommandLine.arguments.contains("--ui-test-conversation"), let candidate = candidates.first {
+            conversations = [
+                Conversation(
+                    id: UUID(uuidString: "F0000000-0000-0000-0000-000000000001") ?? UUID(),
+                    candidateID: candidate.id,
+                    name: candidate.name,
+                    symbol: candidate.symbol,
+                    messages: [
+                        ChatMessage(
+                            id: UUID(uuidString: "F0000000-0000-0000-0000-000000000002") ?? UUID(),
+                            senderName: candidate.name,
+                            text: "这是一条用于验证较小屏幕换行与头像顶边对齐的多行消息。",
+                            timestamp: .now,
+                            delivery: .sent,
+                            isMine: false
+                        )
+                    ] + restoredVoiceMessages(for: candidate.id),
+                    unreadCount: 1,
+                    isBlocked: false,
+                    isMatched: true
+                )
+            ]
+            selectedTab = .conversations
+        }
         #endif
     }
 
@@ -138,7 +167,39 @@ final class AppStore {
             !$0.isSkipped
                 && !blockedCandidateIDs.contains($0.id)
                 && !blockedByCandidateIDs.contains($0.id)
+                && matchingPreferences.minimumAge...matchingPreferences.maximumAge ~= $0.age
+                && $0.heightCentimeters.map {
+                    matchingPreferences.minimumHeight...matchingPreferences.maximumHeight ~= $0
+                } != false
+                && (matchingPreferences.hometownCityID == nil
+                    || $0.hometownCityID == matchingPreferences.hometownCityID)
         }
+    }
+
+    func applyMatchingPreferences(_ preferences: MatchingPreferences) {
+        matchingPreferences = preferences
+        discoverPage = 1
+        deckDismissedCandidateIDs = []
+        if let data = try? JSONEncoder().encode(preferences) {
+            UserDefaults.standard.set(data, forKey: matchingPreferencesStorageKey)
+        }
+    }
+
+    func resetMatchingPreferences() {
+        applyMatchingPreferences(.defaultValue)
+    }
+
+    private var matchingPreferencesStorageKey: String {
+        "matchingPreferences.\(currentUserID)"
+    }
+
+    private func restoreMatchingPreferences() {
+        guard let data = UserDefaults.standard.data(forKey: matchingPreferencesStorageKey),
+              let preferences = try? JSONDecoder().decode(MatchingPreferences.self, from: data) else {
+            matchingPreferences = .defaultValue
+            return
+        }
+        matchingPreferences = preferences
     }
 
     var blockedCandidates: [Candidate] {
@@ -188,6 +249,42 @@ final class AppStore {
         conversations.reduce(0) { $0 + $1.unreadCount }
     }
 
+    func candidate(for id: UUID) -> Candidate? {
+        candidates.first(where: { $0.id == id })
+    }
+
+    func conversationDisplayName(_ conversation: Conversation) -> String {
+        _ = remarkRevision
+        return savedRemark(for: conversation.candidateID) ?? conversation.name
+    }
+
+    func savedRemark(for candidateID: UUID) -> String? {
+        _ = remarkRevision
+        let value = remarkDictionary()[candidateID.uuidString]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return value?.isEmpty == false ? value : nil
+    }
+
+    func saveRemark(_ remark: String, for candidateID: UUID) {
+        let trimmed = remark.trimmingCharacters(in: .whitespacesAndNewlines)
+        var values = remarkDictionary()
+        if trimmed.isEmpty {
+            values.removeValue(forKey: candidateID.uuidString)
+        } else {
+            values[candidateID.uuidString] = trimmed
+        }
+        UserDefaults.standard.set(values, forKey: remarkStorageKey)
+        remarkRevision += 1
+    }
+
+    private var remarkStorageKey: String {
+        "conversationRemarks.\(currentUserID)"
+    }
+
+    private func remarkDictionary() -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: remarkStorageKey) as? [String: String] ?? [:]
+    }
+
     func recordProfileView(_ candidateID: UUID) {
         viewedCandidateIDs.insert(candidateID)
         UserDefaults.standard.set(
@@ -198,14 +295,14 @@ final class AppStore {
 
     func candidateDistanceLabel(_ candidate: Candidate) -> String? {
         guard let myCityID = draft.cityID, let candidateCityID = candidate.cityID else { return nil }
-        return myCityID == candidateCityID ? "同城（城市级）" : nil
+        return myCityID == candidateCityID ? String(localized: "Same city", defaultValue: "同城（城市级）", comment: "City-level match badge") : nil
     }
 
     func candidateBaziSummary(_ candidate: Candidate) -> String {
         #if DEBUG
         guard let record = TestProfileSeed.privateBirthRecords.first(where: { $0.candidateID == candidate.id }),
               let timeZone = TimeZone(identifier: record.timeZoneID) else {
-            return "八字属性待完善"
+            return String(localized: "Complete your Bazi details", defaultValue: "八字属性待完善", comment: "Incomplete Bazi attribute")
         }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
@@ -225,16 +322,18 @@ final class AppStore {
         candidateDraft.dayRolloverPolicy = .midnight
 
         guard let result = try? BaziEngine.calculate(draft: candidateDraft),
-              let dayPillar = result.profile.pillars.first(where: { $0.title == "日柱" }) else {
-            return "八字属性计算暂不可用"
+              let dayPillar = result.profile.pillars.first(where: {
+                  $0.title == String(localized: "Day Pillar", defaultValue: "日柱", comment: "Bazi pillar title")
+              }) else {
+            return String(localized: "Bazi calculation is currently unavailable", defaultValue: "八字属性计算暂不可用", comment: "Bazi calculation error")
         }
         let strongest = result.profile.elements.max(by: { $0.value < $1.value })?.name
         if let strongest {
-            return "日主 \(dayPillar.stemBranch.prefix(1))，五行中\(strongest)较显"
+            return String(localized: "Day master: \(dayPillar.stemBranch.prefix(1)); \(strongest) is prominent among the five elements")
         }
-        return "日主 \(dayPillar.stemBranch.prefix(1))"
+        return String(localized: "Day master: \(dayPillar.stemBranch.prefix(1))")
         #else
-        return "八字属性待完善"
+        return String(localized: "Complete your Bazi details", defaultValue: "八字属性待完善", comment: "Incomplete Bazi attribute")
         #endif
     }
 
@@ -256,8 +355,8 @@ final class AppStore {
 
     var interestWeightExplanation: String {
         draft.interests.isEmpty
-            ? "你未提供兴趣资料，本版不会臆测兴趣；匹配会把八字与关系期待两项按原比例归一化。"
-            : "兴趣与生活方式按产品规则占 25%。"
+            ? String(localized: "You haven't provided interests, so KKT won't infer them. Matching rebalances the Bazi and relationship-goal components proportionally.", defaultValue: "你未提供兴趣资料，本版不会臆测兴趣；匹配会把八字与关系期待两项按原比例归一化。", comment: "Match scoring explanation when interests are absent")
+            : String(localized: "Interests and lifestyle account for 25% under the matching rules.", defaultValue: "兴趣与生活方式按产品规则占 25%。", comment: "Match scoring explanation")
     }
 
     func signInForDemo(provider: AuthenticationProvider = .development) {
@@ -289,9 +388,9 @@ final class AppStore {
             switch outcome {
             case .authenticated:
                 isWeChatLinked = true
-                toastMessage = "微信账号已安全绑定"
+                toastMessage = String(localized: "WeChat account linked securely", defaultValue: "微信账号已安全绑定", comment: "Account link success")
             case .cancelled:
-                toastMessage = "已取消绑定"
+                toastMessage = String(localized: "Linking cancelled", defaultValue: "已取消绑定", comment: "Account link cancellation")
             case .unavailable(let message), .failed(let message):
                 toastMessage = message
             }
@@ -303,7 +402,7 @@ final class AppStore {
         case .authenticated(let provider):
             signInForDemo(provider: provider)
         case .cancelled:
-            toastMessage = "已取消微信登录"
+            toastMessage = String(localized: "WeChat sign-in cancelled", defaultValue: "已取消微信登录", comment: "Sign-in cancellation")
         case .unavailable(let message), .failed(let message):
             toastMessage = message
         }
@@ -311,7 +410,7 @@ final class AppStore {
 
     func continueFromProfile() {
         guard canCompleteProfile else {
-            toastMessage = "请填写昵称并从列表选择当前城市；兴趣可以稍后添加"
+            toastMessage = String(localized: "Enter a nickname and select your current city from the list. You can add interests later.", defaultValue: "请填写昵称并从列表选择当前城市；兴趣可以稍后添加", comment: "Profile validation error")
             return
         }
         onboardingStep = .birth
@@ -319,7 +418,9 @@ final class AppStore {
 
     func completeBirthSetup() {
         guard canCompleteBirth else {
-            toastMessage = isAdult ? "请选择出生城市并确认有效时区" : "知缘仅向年满 18 岁的用户开放"
+            toastMessage = isAdult
+                ? String(localized: "Select your birth city and confirm a valid time zone.", defaultValue: "请选择出生城市并确认有效时区", comment: "Birth details validation error")
+                : String(localized: "KKT is available only to people age 18 or older.", defaultValue: "KKT 仅向年满 18 岁的用户开放", comment: "Minimum age validation error")
             return
         }
         captureBirthWallTimeFromUI()
@@ -472,18 +573,18 @@ final class AppStore {
                     candidateID: candidate.id,
                     name: candidate.name,
                     symbol: candidate.symbol,
-                    messages: [welcome],
+                    messages: [welcome] + restoredVoiceMessages(for: candidate.id),
                     unreadCount: 1,
                     isBlocked: false,
                     isMatched: true
                 )
             )
             if showsFeedback {
-                toastMessage = "演示匹配成功，现在可以开始聊天"
+                toastMessage = String(localized: "Demo match complete. You can start chatting now.", defaultValue: "演示匹配成功，现在可以开始聊天", comment: "Demo match success")
             }
         } else {
             if showsFeedback {
-                toastMessage = "已表达兴趣；双方互相喜欢后才能聊天"
+                toastMessage = String(localized: "Interest sent. You can chat after you both like each other.", defaultValue: "已表达兴趣；双方互相喜欢后才能聊天", comment: "Like confirmation")
             }
         }
     }
@@ -492,17 +593,17 @@ final class AppStore {
     func commitRecommendationAction(_ action: RecommendationAction, for candidate: Candidate) -> Bool {
         recommendationActionError = nil
         guard !deckDismissedCandidateIDs.contains(candidate.id) else {
-            recommendationActionError = "该操作已经提交"
+            recommendationActionError = String(localized: "This action has already been submitted.", defaultValue: "该操作已经提交", comment: "Recommendation action error")
             return false
         }
         guard !simulatedRecommendationFailureIDs.contains(candidate.id) else {
-            recommendationActionError = "操作未保存，请重试"
+            recommendationActionError = String(localized: "The action wasn't saved. Try again.", defaultValue: "操作未保存，请重试", comment: "Recommendation action error")
             return false
         }
         guard candidates.contains(where: { $0.id == candidate.id }),
               !blockedCandidateIDs.contains(candidate.id),
               !blockedByCandidateIDs.contains(candidate.id) else {
-            recommendationActionError = "该资料当前不可操作，推荐已刷新"
+            recommendationActionError = String(localized: "This profile is no longer available. Recommendations have been refreshed.", defaultValue: "该资料当前不可操作，推荐已刷新", comment: "Recommendation action error")
             deckDismissedCandidateIDs.insert(candidate.id)
             return false
         }
@@ -551,12 +652,12 @@ final class AppStore {
               let index = conversations.firstIndex(where: { $0.id == conversationID }),
               conversations[index].isMatched,
               !conversations[index].isBlocked else {
-            toastMessage = "仅互相喜欢且未拉黑的用户可以发送消息"
+            toastMessage = String(localized: "Only matched users who haven't blocked each other can send messages.", defaultValue: "仅互相喜欢且未拉黑的用户可以发送消息", comment: "Message access error")
             return
         }
         let message = ChatMessage(
             id: UUID(),
-            senderName: draft.nickname.isEmpty ? "我" : draft.nickname,
+            senderName: draft.nickname.isEmpty ? String(localized: "Me", defaultValue: "我", comment: "Fallback current-user name") : draft.nickname,
             text: trimmed,
             timestamp: .now,
             delivery: .sending,
@@ -585,6 +686,83 @@ final class AppStore {
         }
     }
 
+    func sendVoiceMessage(_ recording: RecordedVoice, in conversationID: UUID) {
+        guard let index = conversations.firstIndex(where: { $0.id == conversationID }),
+              conversations[index].isMatched,
+              !conversations[index].isBlocked else {
+            try? FileManager.default.removeItem(at: recording.url)
+            toastMessage = String(localized: "Only matched users who haven't blocked each other can send voice messages.", defaultValue: "仅互相喜欢且未拉黑的用户可以发送语音", comment: "Voice message access error")
+            return
+        }
+
+        let messageID = UUID()
+        do {
+            let attachment = try voiceMessageRepository.saveRecording(
+                recording.url,
+                duration: recording.duration,
+                messageID: messageID,
+                candidateID: conversations[index].candidateID,
+                senderName: draft.nickname.isEmpty ? String(localized: "Me", defaultValue: "我", comment: "Fallback current-user name") : draft.nickname,
+                ownerUserID: currentUserID
+            )
+            let message = ChatMessage(
+                id: messageID,
+                senderName: draft.nickname.isEmpty ? String(localized: "Me", defaultValue: "我", comment: "Fallback current-user name") : draft.nickname,
+                text: "",
+                timestamp: .now,
+                delivery: .sending,
+                isMine: true,
+                voiceAttachment: attachment
+            )
+            conversations[index].messages.append(message)
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard let conversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
+                      let messageIndex = conversations[conversationIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
+                do {
+                    try voiceMessageRepository.updateDelivery(.sent, messageID: messageID, ownerUserID: currentUserID)
+                    conversations[conversationIndex].messages[messageIndex].delivery = .sent
+                } catch {
+                    conversations[conversationIndex].messages[messageIndex].delivery = .failed
+                    try? voiceMessageRepository.updateDelivery(.failed, messageID: messageID, ownerUserID: currentUserID)
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: recording.url)
+            toastMessage = String(localized: "Couldn't save the voice message. Try again. \(error.localizedDescription)")
+        }
+    }
+
+    func retryVoiceMessage(_ messageID: UUID, in conversationID: UUID) {
+        guard let conversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
+              conversations[conversationIndex].isMatched,
+              !conversations[conversationIndex].isBlocked,
+              let messageIndex = conversations[conversationIndex].messages.firstIndex(where: {
+                  $0.id == messageID && $0.voiceAttachment != nil
+              }) else { return }
+        conversations[conversationIndex].messages[messageIndex].delivery = .sending
+        try? voiceMessageRepository.updateDelivery(.sending, messageID: messageID, ownerUserID: currentUserID)
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let updatedConversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
+                  let updatedMessageIndex = conversations[updatedConversationIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
+            do {
+                try voiceMessageRepository.updateDelivery(.sent, messageID: messageID, ownerUserID: currentUserID)
+                conversations[updatedConversationIndex].messages[updatedMessageIndex].delivery = .sent
+            } catch {
+                conversations[updatedConversationIndex].messages[updatedMessageIndex].delivery = .failed
+            }
+        }
+    }
+
+    func voiceAudioURL(for attachment: VoiceMessageAttachment) -> URL? {
+        voiceMessageRepository.audioURL(for: attachment, ownerUserID: currentUserID)
+    }
+
+    func restoredVoiceMessages(for candidateID: UUID) -> [ChatMessage] {
+        voiceMessageRepository.messages(candidateID: candidateID, ownerUserID: currentUserID)
+    }
+
     func block(_ conversationID: UUID) {
         guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else { return }
         let blockedID = conversations[index].candidateID
@@ -595,7 +773,7 @@ final class AppStore {
         persistBlocks()
         pendingBlockCandidateIDs.remove(blockedID)
         discoverPage = 1
-        toastMessage = "已拉黑。双方将无法互相推荐或发送消息"
+        toastMessage = String(localized: "Blocked. You will no longer be recommended to each other or be able to exchange messages.", defaultValue: "已拉黑。双方将无法互相推荐或发送消息", comment: "Block confirmation")
     }
 
     func blockCandidate(_ candidate: Candidate) {
@@ -608,7 +786,7 @@ final class AppStore {
         }
         persistBlocks()
         pendingBlockCandidateIDs.remove(candidate.id)
-        toastMessage = "已拉黑 \(candidate.name)，所有推荐缓存已更新"
+        toastMessage = String(localized: "Blocked \(candidate.name). Recommendation caches have been updated.")
     }
 
     func unblock(_ candidate: Candidate) {
@@ -620,8 +798,8 @@ final class AppStore {
             conversations[index].isMatched = false
         }
         toastMessage = blockedByCandidateIDs.contains(candidate.id)
-            ? "已解除你的拉黑；对方仍限制互动，因此不会出现在推荐中"
-            : "已解除拉黑，符合其他条件时可能再次进入后续推荐"
+            ? String(localized: "You unblocked this person, but they still restrict interaction, so they won't appear in recommendations.", defaultValue: "已解除你的拉黑；对方仍限制互动，因此不会出现在推荐中", comment: "Unblock result")
+            : String(localized: "Unblocked. This person may appear in future recommendations if other conditions are met.", defaultValue: "已解除拉黑，符合其他条件时可能再次进入后续推荐", comment: "Unblock result")
     }
 
     private func restoreBlocks() {
@@ -646,15 +824,15 @@ final class AppStore {
     func unmatch(_ conversationID: UUID) {
         guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else { return }
         conversations[index].isMatched = false
-        toastMessage = "已解除匹配，消息发送已关闭"
+        toastMessage = String(localized: "Match removed. Messaging is now disabled.", defaultValue: "已解除匹配，消息发送已关闭", comment: "Unmatch confirmation")
     }
 
     func reportProfile(_ name: String) {
-        toastMessage = "已提交对 \(name) 的举报，演示审核队列已记录"
+        toastMessage = String(localized: "Your report about \(name) was submitted to the demo review queue.")
     }
 
     func reportMessage() {
-        toastMessage = "已提交消息举报，演示审核队列已记录"
+        toastMessage = String(localized: "Your message report was submitted to the demo review queue.", defaultValue: "已提交消息举报，演示审核队列已记录", comment: "Message report confirmation")
     }
 
     private func restorePublicProfile() {
@@ -664,7 +842,7 @@ final class AppStore {
                 draft.introduction = publicProfile.introduction
             }
         } catch {
-            toastMessage = "未能读取本地个人资料：\(error.localizedDescription)"
+            toastMessage = String(localized: "Couldn't read the local profile: \(error.localizedDescription)")
         }
     }
 
@@ -701,7 +879,7 @@ final class AppStore {
 
     func retryUpload(_ uploadID: UUID) {
         guard let upload = pendingProfileUploads.first(where: { $0.id == uploadID }), !upload.data.isEmpty else {
-            toastMessage = "原始照片已不可用，请重新选择"
+            toastMessage = String(localized: "The original photo is no longer available. Select it again.", defaultValue: "原始照片已不可用，请重新选择", comment: "Photo unavailable error")
             return
         }
         if let index = pendingProfileUploads.firstIndex(where: { $0.id == uploadID }) {
@@ -726,7 +904,25 @@ final class AppStore {
         do {
             publicProfile = try profileRepository.setPrimary(photoID, ownerUserID: currentUserID, existing: publicProfile)
         } catch {
-            toastMessage = "设置主照片失败：\(error.localizedDescription)"
+            toastMessage = String(localized: "Couldn't set the primary photo: \(error.localizedDescription)")
+        }
+    }
+
+    @discardableResult
+    func saveAvatar(data: Data) -> Bool {
+        isProfileSaving = true
+        defer { isProfileSaving = false }
+        do {
+            publicProfile = try profileRepository.importAvatar(
+                data: data,
+                ownerUserID: currentUserID,
+                existing: publicProfile
+            )
+            toastMessage = String(localized: "Avatar saved", defaultValue: "头像已保存", comment: "Avatar save success")
+            return true
+        } catch {
+            toastMessage = String(localized: "Couldn't save the avatar. Your previous avatar was kept. \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -739,7 +935,7 @@ final class AppStore {
                 existing: publicProfile
             )
         } catch {
-            toastMessage = "调整顺序失败：\(error.localizedDescription)"
+            toastMessage = String(localized: "Couldn't reorder photos: \(error.localizedDescription)")
             restorePublicProfile()
         }
     }
@@ -752,7 +948,7 @@ final class AppStore {
                 existing: publicProfile
             )
         } catch {
-            toastMessage = "删除失败，原照片已保留：\(error.localizedDescription)"
+            toastMessage = String(localized: "Couldn't delete the photo. It was kept. \(error.localizedDescription)")
             restorePublicProfile()
         }
     }
@@ -768,10 +964,10 @@ final class AppStore {
                 existing: publicProfile
             )
             draft.introduction = publicProfile.introduction
-            toastMessage = "个人介绍已保存"
+            toastMessage = String(localized: "Introduction saved", defaultValue: "个人介绍已保存", comment: "Profile introduction save success")
             return true
         } catch {
-            toastMessage = "保存失败：\(error.localizedDescription)"
+            toastMessage = String(localized: "Couldn't save: \(error.localizedDescription)")
             return false
         }
     }
@@ -804,6 +1000,8 @@ final class AppStore {
 
     func deleteAccount() {
         try? profileRepository.deleteAll(ownerUserID: currentUserID)
+        UserDefaults.standard.removeObject(forKey: remarkStorageKey)
+        remarkRevision += 1
         publicProfile = .empty
         pendingProfileUploads = []
         draft = UserDraft()
@@ -819,7 +1017,7 @@ final class AppStore {
         isWeChatLinked = false
         onboardingStep = .welcome
         selectedTab = .discover
-        toastMessage = "演示账户及其本地关联数据已删除"
+        toastMessage = String(localized: "The demo account and its related local data were deleted.", defaultValue: "演示账户及其本地关联数据已删除", comment: "Demo account deletion confirmation")
     }
 
     func resetDemo() {

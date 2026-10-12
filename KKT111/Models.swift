@@ -29,11 +29,29 @@ enum HomeSection: String, CaseIterable, Identifiable {
     case city = "同城"
 
     var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .today: String(localized: "Today's Matches", defaultValue: "今日缘分", comment: "Home section title")
+        case .discover: String(localized: "Discover", defaultValue: "发现", comment: "Home section title")
+        case .city: String(localized: "Nearby", defaultValue: "同城", comment: "Home section title")
+        }
+    }
 }
 
 enum RecommendationAction {
     case like
     case pass
+}
+
+struct MatchingPreferences: Codable, Equatable {
+    var minimumAge = 18
+    var maximumAge = 80
+    var minimumHeight = 140
+    var maximumHeight = 210
+    var hometownCityID: String?
+
+    static let defaultValue = MatchingPreferences()
 }
 
 enum AppearanceMode: String, CaseIterable, Identifiable {
@@ -45,9 +63,9 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .day: "日间模式"
-        case .night: "夜间模式"
-        case .heart: "心动模式"
+        case .day: String(localized: "Day Mode", defaultValue: "日间模式", comment: "Appearance option")
+        case .night: String(localized: "Night Mode", defaultValue: "夜间模式", comment: "Appearance option")
+        case .heart: String(localized: "Heart Mode", defaultValue: "心动模式", comment: "Appearance option")
         }
     }
 
@@ -79,6 +97,13 @@ enum CalendarInputKind: String, CaseIterable, Identifiable, Codable {
     case lunar = "农历"
 
     var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .gregorian: String(localized: "Gregorian Calendar", defaultValue: "公历", comment: "Birth date calendar")
+        case .lunar: String(localized: "Lunar Calendar", defaultValue: "农历", comment: "Birth date calendar")
+        }
+    }
 }
 
 enum DatingGoal: String, CaseIterable, Identifiable {
@@ -87,6 +112,14 @@ enum DatingGoal: String, CaseIterable, Identifiable {
     case friendshipFirst = "先从朋友开始"
 
     var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .longTerm: String(localized: "Long-term Relationship", defaultValue: "长期关系", comment: "Dating goal")
+        case .marriage: String(localized: "Marriage", defaultValue: "以婚姻为目标", comment: "Dating goal")
+        case .friendshipFirst: String(localized: "Friends First", defaultValue: "先从朋友开始", comment: "Dating goal")
+        }
+    }
 }
 
 struct Pillar: Identifiable, Hashable {
@@ -106,7 +139,7 @@ struct CulturalProfile {
     static let pending = CulturalProfile(
         pillars: [],
         elements: [("木", 0), ("火", 0), ("土", 0), ("金", 0), ("水", 0)],
-        summary: "完成并确认出生资料后生成文化档案。",
+        summary: String(localized: "Complete and confirm your birth details to generate your cultural profile.", defaultValue: "完成并确认出生资料后生成文化档案。", comment: "Pending cultural profile summary"),
         isComplete: false
     )
 
@@ -118,7 +151,7 @@ struct CulturalProfile {
             Pillar(title: "时柱", stemBranch: "癸巳", element: "水・火")
         ],
         elements: [("木", 0.28), ("火", 0.23), ("土", 0.18), ("金", 0.14), ("水", 0.17)],
-        summary: "传统文化解读中，你的档案呈现木火较活跃、五行分布较均衡的特点。你可能更容易被有好奇心、愿意坦诚交流的人吸引。",
+        summary: String(localized: "In this traditional cultural reading, your profile shows active Wood and Fire with a relatively balanced distribution of the five elements. You may be drawn to curious people who communicate openly.", defaultValue: "传统文化解读中，你的档案呈现木火较活跃、五行分布较均衡的特点。你可能更容易被有好奇心、愿意坦诚交流的人吸引。", comment: "Demo cultural profile summary"),
         isComplete: true
     )
 
@@ -129,7 +162,7 @@ struct CulturalProfile {
             Pillar(title: "日柱", stemBranch: "辛未", element: "金・土")
         ],
         elements: [("木", 0.31), ("火", 0.19), ("土", 0.17), ("金", 0.16), ("水", 0.17)],
-        summary: "由于出生时刻未知，本摘要仅使用年、月、日三柱。时柱相关内容未计算，匹配时会降低八字部分的置信度。",
+        summary: String(localized: "Because the birth time is unknown, this summary uses only the year, month, and day pillars. Hour-pillar details are not calculated, reducing the confidence of the Bazi portion of matching.", defaultValue: "由于出生时刻未知，本摘要仅使用年、月、日三柱。时柱相关内容未计算，匹配时会降低八字部分的置信度。", comment: "Incomplete cultural profile summary"),
         isComplete: false
     )
 }
@@ -218,10 +251,23 @@ struct Candidate: Identifiable {
     static var demoCandidates: [Candidate] { TestProfileSeed.candidates }
 }
 
-enum MessageDelivery: String {
+enum MessageDelivery: String, Codable {
     case sending = "发送中"
     case sent = "已送达"
     case failed = "发送失败"
+
+    var title: String {
+        switch self {
+        case .sending: String(localized: "Sending", defaultValue: "发送中", comment: "Message delivery state")
+        case .sent: String(localized: "Delivered", defaultValue: "已送达", comment: "Message delivery state")
+        case .failed: String(localized: "Failed to Send", defaultValue: "发送失败", comment: "Message delivery state")
+        }
+    }
+}
+
+struct VoiceMessageAttachment: Codable, Equatable {
+    let storageReference: String
+    let duration: TimeInterval
 }
 
 struct ChatMessage: Identifiable {
@@ -231,6 +277,7 @@ struct ChatMessage: Identifiable {
     let timestamp: Date
     var delivery: MessageDelivery
     let isMine: Bool
+    var voiceAttachment: VoiceMessageAttachment? = nil
 }
 
 struct Conversation: Identifiable {
