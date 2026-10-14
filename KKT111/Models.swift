@@ -49,9 +49,125 @@ struct MatchingPreferences: Codable, Equatable {
     var maximumAge = 80
     var minimumHeight = 140
     var maximumHeight = 210
-    var hometownCityID: String?
+    var hometownCountryCodes: Set<String> = []
+    var hometownRegionIDsByCountry: [String: String] = [:]
+    var hometownCityIDsByCountry: [String: String] = [:]
 
     static let defaultValue = MatchingPreferences()
+
+    private enum CodingKeys: String, CodingKey {
+        case minimumAge
+        case maximumAge
+        case minimumHeight
+        case maximumHeight
+        case hometownCountryCodes
+        case hometownRegionIDsByCountry
+        case hometownCityIDsByCountry
+        case hometownCityID
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        minimumAge = try container.decodeIfPresent(Int.self, forKey: .minimumAge) ?? 18
+        maximumAge = try container.decodeIfPresent(Int.self, forKey: .maximumAge) ?? 80
+        minimumHeight = try container.decodeIfPresent(Int.self, forKey: .minimumHeight) ?? 140
+        maximumHeight = try container.decodeIfPresent(Int.self, forKey: .maximumHeight) ?? 210
+        hometownCountryCodes = try container.decodeIfPresent(Set<String>.self, forKey: .hometownCountryCodes) ?? []
+        hometownRegionIDsByCountry = try container.decodeIfPresent([String: String].self, forKey: .hometownRegionIDsByCountry) ?? [:]
+        hometownCityIDsByCountry = try container.decodeIfPresent([String: String].self, forKey: .hometownCityIDsByCountry) ?? [:]
+
+        if let legacyCityID = try container.decodeIfPresent(String.self, forKey: .hometownCityID),
+           let city = LocationCatalog.city(id: legacyCityID) {
+            let countryCode = city.countryCode
+            hometownCountryCodes = [countryCode]
+            hometownRegionIDsByCountry[countryCode] = city.regionID
+            hometownCityIDsByCountry[countryCode] = city.id
+        }
+        normalizeHometownSelections()
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(minimumAge, forKey: .minimumAge)
+        try container.encode(maximumAge, forKey: .maximumAge)
+        try container.encode(minimumHeight, forKey: .minimumHeight)
+        try container.encode(maximumHeight, forKey: .maximumHeight)
+        try container.encode(hometownCountryCodes, forKey: .hometownCountryCodes)
+        try container.encode(hometownRegionIDsByCountry, forKey: .hometownRegionIDsByCountry)
+        try container.encode(hometownCityIDsByCountry, forKey: .hometownCityIDsByCountry)
+    }
+
+    mutating func normalizeHometownSelections() {
+        hometownCountryCodes = hometownCountryCodes.intersection(Set(LocationCatalog.countries.map(\.id)))
+        hometownRegionIDsByCountry = hometownRegionIDsByCountry.filter { countryCode, regionID in
+            hometownCountryCodes.contains(countryCode)
+                && LocationCatalog.regionByID[regionID]?.countryCode == countryCode
+        }
+        hometownCityIDsByCountry = hometownCityIDsByCountry.filter { countryCode, cityID in
+            guard hometownCountryCodes.contains(countryCode),
+                  let city = LocationCatalog.city(id: cityID),
+                  city.countryCode == countryCode,
+                  hometownRegionIDsByCountry[countryCode] == city.regionID else { return false }
+            return true
+        }
+    }
+
+    mutating func setHometownCountry(_ countryCode: String, selected: Bool) {
+        guard LocationCatalog.countryByID[countryCode] != nil else { return }
+        if selected {
+            hometownCountryCodes.insert(countryCode)
+        } else {
+            hometownCountryCodes.remove(countryCode)
+            hometownRegionIDsByCountry.removeValue(forKey: countryCode)
+            hometownCityIDsByCountry.removeValue(forKey: countryCode)
+        }
+    }
+
+    mutating func clearHometownSelections() {
+        hometownCountryCodes.removeAll()
+        hometownRegionIDsByCountry.removeAll()
+        hometownCityIDsByCountry.removeAll()
+    }
+
+    mutating func setHometownRegion(_ regionID: String?, for countryCode: String) {
+        hometownCityIDsByCountry.removeValue(forKey: countryCode)
+        guard hometownCountryCodes.contains(countryCode),
+              let regionID,
+              LocationCatalog.regionByID[regionID]?.countryCode == countryCode else {
+            hometownRegionIDsByCountry.removeValue(forKey: countryCode)
+            return
+        }
+        hometownRegionIDsByCountry[countryCode] = regionID
+    }
+
+    mutating func setHometownCity(_ cityID: String?, for countryCode: String) {
+        guard hometownCountryCodes.contains(countryCode),
+              let selectedRegionID = hometownRegionIDsByCountry[countryCode],
+              let cityID,
+              let city = LocationCatalog.city(id: cityID),
+              city.countryCode == countryCode,
+              city.regionID == selectedRegionID else {
+            hometownCityIDsByCountry.removeValue(forKey: countryCode)
+            return
+        }
+        hometownCityIDsByCountry[countryCode] = cityID
+    }
+
+    func matchesHometown(cityID: String?) -> Bool {
+        guard !hometownCountryCodes.isEmpty else { return true }
+        guard let city = LocationCatalog.city(id: cityID),
+              hometownCountryCodes.contains(city.countryCode) else { return false }
+
+        if let selectedCityID = hometownCityIDsByCountry[city.countryCode] {
+            return selectedCityID == city.id
+        }
+        if let selectedRegionID = hometownRegionIDsByCountry[city.countryCode] {
+            return selectedRegionID == city.regionID
+        }
+        return true
+    }
 }
 
 enum AppearanceMode: String, CaseIterable, Identifiable {

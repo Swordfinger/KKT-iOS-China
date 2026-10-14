@@ -31,8 +31,10 @@ enum VoicePermissionIssue: String, Identifiable {
 final class VoiceRecorderController: @unchecked Sendable {
     private(set) var isRecording = false
     private(set) var isPreparing = false
+    private(set) var isPressing = false
     private(set) var isCancelling = false
     private(set) var elapsed: TimeInterval = 0
+    private(set) var lastStartupLatency: Duration?
     var permissionIssue: VoicePermissionIssue?
     var statusMessage: String?
 
@@ -40,6 +42,7 @@ final class VoiceRecorderController: @unchecked Sendable {
     private var elapsedTask: Task<Void, Never>?
     private var interruptionObserver: NSObjectProtocol?
     private var activeGestureID: UUID?
+    private var gestureStartedAt: ContinuousClock.Instant?
 
     init() {
         interruptionObserver = NotificationCenter.default.addObserver(
@@ -53,49 +56,60 @@ final class VoiceRecorderController: @unchecked Sendable {
         }
     }
 
-    func startGesture() -> UUID {
+    func startGesture() -> UUID? {
+        guard activeGestureID == nil, !isRecording, !isPreparing else { return nil }
         let id = UUID()
         activeGestureID = id
+        gestureStartedAt = .now
+        isPressing = true
+        isPreparing = true
+        isCancelling = false
+        statusMessage = nil
         return id
     }
 
     func beginGesture(_ gestureID: UUID) async {
         guard activeGestureID == gestureID else { return }
-        guard !isRecording, !isPreparing else { return }
-        isPreparing = true
-        defer { isPreparing = false }
+        guard !isRecording, isPreparing else { return }
 
         switch AVAudioApplication.shared.recordPermission {
         case .granted:
             await startRecording(gestureID: gestureID)
         case .undetermined:
             let granted = await AVAudioApplication.requestRecordPermission()
-            activeGestureID = nil
+            cancelPendingStart(for: gestureID)
             statusMessage = granted
                 ? String(localized: "Microphone access granted. Hold to talk again.", defaultValue: "麦克风权限已允许，请再次按住说话", comment: "Microphone permission confirmation")
                 : nil
             if !granted { permissionIssue = .denied }
         case .denied:
-            activeGestureID = nil
+            cancelPendingStart(for: gestureID)
             permissionIssue = .denied
         @unknown default:
-            activeGestureID = nil
+            cancelPendingStart(for: gestureID)
             permissionIssue = .unavailable
         }
     }
 
     func updateCancellation(translationHeight: CGFloat) {
-        guard isRecording else { return }
+        guard activeGestureID != nil else { return }
         isCancelling = translationHeight < -60
     }
 
     func finishGesture(_ gestureID: UUID) -> RecordedVoice? {
         guard activeGestureID == gestureID else { return nil }
         activeGestureID = nil
-        guard isRecording else { return nil }
+        isPressing = false
         if isCancelling {
             cancelRecording()
             statusMessage = String(localized: "Recording cancelled", defaultValue: "已取消录音", comment: "Voice recording status")
+            return nil
+        }
+
+        guard isRecording else {
+            isPreparing = false
+            gestureStartedAt = nil
+            statusMessage = String(localized: "Recording was too short. Hold the button while speaking.", defaultValue: "录音时间太短，请按住后再说话", comment: "Voice recording validation error")
             return nil
         }
 
@@ -106,7 +120,9 @@ final class VoiceRecorderController: @unchecked Sendable {
         stopElapsedUpdates()
         deactivateAudioSession()
         isRecording = false
+        isPreparing = false
         isCancelling = false
+        gestureStartedAt = nil
 
         guard let url else { return nil }
         guard duration >= 0.6 else {
@@ -119,7 +135,9 @@ final class VoiceRecorderController: @unchecked Sendable {
 
     func cancelRecording() {
         activeGestureID = nil
-        guard recorder != nil || isRecording else { return }
+        isPressing = false
+        isPreparing = false
+        gestureStartedAt = nil
         let url = recorder?.url
         recorder?.stop()
         recorder = nil
@@ -155,13 +173,19 @@ final class VoiceRecorderController: @unchecked Sendable {
                 let url = recorder.url
                 recorder.stop()
                 try? FileManager.default.removeItem(at: url)
-                deactivateAudioSession()
+                if activeGestureID == nil {
+                    deactivateAudioSession()
+                }
                 return
             }
             self.recorder = recorder
             elapsed = 0
             isCancelling = false
+            isPreparing = false
             isRecording = true
+            if let gestureStartedAt {
+                lastStartupLatency = gestureStartedAt.duration(to: .now)
+            }
             statusMessage = nil
             elapsedTask = Task { [weak self] in
                 while !Task.isCancelled {
@@ -171,9 +195,26 @@ final class VoiceRecorderController: @unchecked Sendable {
                 }
             }
         } catch {
-            permissionIssue = .unavailable
-            deactivateAudioSession()
+            if activeGestureID == gestureID {
+                activeGestureID = nil
+                isPressing = false
+                isPreparing = false
+                gestureStartedAt = nil
+                permissionIssue = .unavailable
+            }
+            if activeGestureID == nil {
+                deactivateAudioSession()
+            }
         }
+    }
+
+    private func cancelPendingStart(for gestureID: UUID) {
+        guard activeGestureID == gestureID else { return }
+        activeGestureID = nil
+        isPressing = false
+        isPreparing = false
+        isCancelling = false
+        gestureStartedAt = nil
     }
 
     private func stopElapsedUpdates() {

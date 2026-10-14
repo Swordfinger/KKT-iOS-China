@@ -171,16 +171,17 @@ final class AppStore {
                 && $0.heightCentimeters.map {
                     matchingPreferences.minimumHeight...matchingPreferences.maximumHeight ~= $0
                 } != false
-                && (matchingPreferences.hometownCityID == nil
-                    || $0.hometownCityID == matchingPreferences.hometownCityID)
+                && matchingPreferences.matchesHometown(cityID: $0.hometownCityID)
         }
     }
 
     func applyMatchingPreferences(_ preferences: MatchingPreferences) {
-        matchingPreferences = preferences
+        var normalizedPreferences = preferences
+        normalizedPreferences.normalizeHometownSelections()
+        matchingPreferences = normalizedPreferences
         discoverPage = 1
         deckDismissedCandidateIDs = []
-        if let data = try? JSONEncoder().encode(preferences) {
+        if let data = try? JSONEncoder().encode(normalizedPreferences) {
             UserDefaults.standard.set(data, forKey: matchingPreferencesStorageKey)
         }
     }

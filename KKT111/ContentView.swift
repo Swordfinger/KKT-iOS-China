@@ -821,10 +821,10 @@ private struct DestinyHeader: View {
 private struct MatchingPreferencesSheet: View {
     @Bindable var store: AppStore
     @State private var draft: MatchingPreferences
-    @State private var hometownCountry = "CA"
-    @State private var hometownRegion = "CA-BC"
-    @State private var isHometownPickerPresented = false
+    @State private var isShowingHometownSelection = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppLanguagePreference.self) private var languagePreference
+    private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
 
     init(store: AppStore) {
         self.store = store
@@ -835,28 +835,43 @@ private struct MatchingPreferencesSheet: View {
         NavigationStack {
             Form {
                 Section("Age Range") {
-                    Stepper("Minimum: \(draft.minimumAge)", value: $draft.minimumAge, in: 18...draft.maximumAge)
-                    Stepper("Maximum: \(draft.maximumAge)", value: $draft.maximumAge, in: draft.minimumAge...80)
+                    IntegerRangeSlider(
+                        title: "Age Range",
+                        lowerValue: $draft.minimumAge,
+                        upperValue: $draft.maximumAge,
+                        bounds: 18...80,
+                        step: 1,
+                        lowerAccessibilityLabel: "Minimum age",
+                        upperAccessibilityLabel: "Maximum age",
+                        valueDescription: { value in
+                            String.localizedStringWithFormat(String(localized: "%lld years"), value)
+                        },
+                        theme: theme
+                    )
                 }
                 Section("Height Range") {
-                    Stepper("Minimum: \(draft.minimumHeight) cm", value: $draft.minimumHeight, in: 140...draft.maximumHeight)
-                    Stepper("Maximum: \(draft.maximumHeight) cm", value: $draft.maximumHeight, in: draft.minimumHeight...210)
+                    IntegerRangeSlider(
+                        title: "Height Range",
+                        lowerValue: $draft.minimumHeight,
+                        upperValue: $draft.maximumHeight,
+                        bounds: 140...210,
+                        step: 1,
+                        lowerAccessibilityLabel: "Minimum height",
+                        upperAccessibilityLabel: "Maximum height",
+                        valueDescription: { value in
+                            String.localizedStringWithFormat(String(localized: "%lld cm"), value)
+                        },
+                        theme: theme
+                    )
                 }
-                Section("Hometown") {
+                Section {
                     Button {
-                        if let city = LocationCatalog.city(id: draft.hometownCityID) {
-                            hometownCountry = city.countryCode
-                            hometownRegion = city.regionID
-                        }
-                        isHometownPickerPresented = true
+                        isShowingHometownSelection = true
                     } label: {
-                        HStack {
-                            Text("Hometown")
-                            Spacer()
-                            Text(LocationCatalog.city(id: draft.hometownCityID)?.displayName ?? String(localized: "Any Hometown"))
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.trailing)
-                        }
+                        cascadeRow(
+                            label: String(localized: "Hometown"),
+                            value: hometownSummary
+                        )
                     }
                 }
             }
@@ -875,18 +890,515 @@ private struct MatchingPreferencesSheet: View {
                     }
                 }
             }
-            .sheet(isPresented: $isHometownPickerPresented) {
-                NavigationStack {
-                    LocationPickerView(
-                        title: String(localized: "Choose Hometown"),
-                        selectedCountry: $hometownCountry,
-                        selectedRegion: $hometownRegion,
-                        selectedCityID: $draft.hometownCityID
+            .sheet(isPresented: $isShowingHometownSelection) {
+                HometownSelectionFlow(preferences: draft) { countryCode, regionID, cityID in
+                    draft.clearHometownSelections()
+                    draft.setHometownCountry(countryCode, selected: true)
+                    draft.setHometownRegion(regionID, for: countryCode)
+                    draft.setHometownCity(cityID, for: countryCode)
+                }
+            }
+        }
+    }
+
+    private var selectedCountries: [CountryOption] {
+        LocationCatalog.countries.filter { draft.hometownCountryCodes.contains($0.id) }
+    }
+
+    private var hometownSummary: String {
+        guard let country = selectedCountries.first,
+              let regionName = selectedRegionName(for: country.id),
+              let cityName = selectedCityName(for: country.id) else {
+            return String(localized: "Any Country")
+        }
+        return [localizedCountryName(country.id), regionName, cityName].joined(separator: " · ")
+    }
+
+    private func localizedCountryName(_ countryCode: String) -> String {
+        languagePreference.locale.localizedString(forRegionCode: countryCode)
+            ?? LocationCatalog.countryByID[countryCode]?.name
+            ?? countryCode
+    }
+
+    private func selectedRegionName(for countryCode: String) -> String? {
+        guard let regionID = draft.hometownRegionIDsByCountry[countryCode] else { return nil }
+        return LocationCatalog.regionByID[regionID]?.name
+    }
+
+    private func selectedCityName(for countryCode: String) -> String? {
+        guard let cityID = draft.hometownCityIDsByCountry[countryCode] else { return nil }
+        return LocationCatalog.city(id: cityID)?.name
+    }
+
+    private func cascadeRow(label: String, value: String?) -> some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .foregroundStyle(theme.primaryText)
+            Spacer()
+            Text(value ?? String(localized: "Any"))
+                .foregroundStyle(theme.secondaryText)
+                .multilineTextAlignment(.trailing)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.secondaryText)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+    }
+
+}
+
+private enum HometownSelectionStep: Hashable {
+    case country
+    case region(String)
+    case city(countryCode: String, regionID: String)
+}
+
+private struct HometownSelectionFlow: View {
+    let completion: (String, String, String) -> Void
+    @State private var path: [HometownSelectionStep] = []
+    @State private var countryCode: String?
+    @State private var regionID: String?
+    @State private var cityID: String?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppLanguagePreference.self) private var languagePreference
+
+    init(preferences: MatchingPreferences, completion: @escaping (String, String, String) -> Void) {
+        self.completion = completion
+        let selectedCountry = LocationCatalog.countries.first {
+            preferences.hometownCountryCodes.contains($0.id)
+                && preferences.hometownRegionIDsByCountry[$0.id] != nil
+                && preferences.hometownCityIDsByCountry[$0.id] != nil
+        }?.id
+        _countryCode = State(initialValue: selectedCountry)
+        _regionID = State(initialValue: selectedCountry.flatMap { preferences.hometownRegionIDsByCountry[$0] })
+        _cityID = State(initialValue: selectedCountry.flatMap { preferences.hometownCityIDsByCountry[$0] })
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Form {
+                Button {
+                    path.append(.country)
+                } label: {
+                    selectionRow(
+                        title: String(localized: "Country"),
+                        value: countryCode.map(localizedCountryName)
+                    )
+                }
+            }
+            .navigationTitle("Hometown")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+            .navigationDestination(for: HometownSelectionStep.self) { step in
+                switch step {
+                case .country:
+                    HometownCountryPicker(selectedCountryCode: countryCode) { selectedCountryCode in
+                        if countryCode != selectedCountryCode {
+                            countryCode = selectedCountryCode
+                            regionID = nil
+                            cityID = nil
+                        }
+                        path.append(.region(selectedCountryCode))
+                    }
+                case let .region(selectedCountryCode):
+                    RegionFilterPicker(
+                        countryCode: selectedCountryCode,
+                        levelLabel: regionalLevelLabel(for: selectedCountryCode),
+                        selectedRegionID: regionID,
+                        includesUnrestrictedOption: false
+                    ) { region in
+                        guard let region else { return }
+                        if regionID != region.id {
+                            regionID = region.id
+                            cityID = nil
+                        }
+                        path.append(.city(countryCode: selectedCountryCode, regionID: region.id))
+                    }
+                case let .city(selectedCountryCode, selectedRegionID):
+                    CityFilterPicker(
+                        regionID: selectedRegionID,
+                        selectedCityID: cityID,
+                        includesUnrestrictedOption: false
                     ) { city in
-                        draft.hometownCityID = city.id
+                        guard let city else { return }
+                        countryCode = selectedCountryCode
+                        regionID = selectedRegionID
+                        cityID = city.id
+                        completion(selectedCountryCode, selectedRegionID, city.id)
+                        dismiss()
                     }
                 }
             }
+        }
+    }
+
+    private func selectionRow(title: String, value: String?) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+            Spacer()
+            Text(value ?? String(localized: "Select"))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func localizedCountryName(_ code: String) -> String {
+        languagePreference.locale.localizedString(forRegionCode: code)
+            ?? LocationCatalog.countryByID[code]?.name
+            ?? code
+    }
+
+    private func regionalLevelLabel(for code: String) -> String {
+        switch code {
+        case "CN": String(localized: "Province")
+        case "US": String(localized: "State")
+        case "CA": String(localized: "Province or Territory")
+        case "GB": String(localized: "Country or Region")
+        case "AU": String(localized: "State or Territory")
+        default: String(localized: "Region")
+        }
+    }
+}
+
+private struct HometownCountryPicker: View {
+    let selectedCountryCode: String?
+    let selection: (String) -> Void
+    @Environment(AppLanguagePreference.self) private var languagePreference
+
+    var body: some View {
+        List(LocationCatalog.countries) { country in
+            Button {
+                selection(country.id)
+            } label: {
+                HStack {
+                    Text(localizedCountryName(country.id))
+                    Spacer()
+                    if selectedCountryCode == country.id {
+                        Image(systemName: "checkmark.circle.fill")
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .navigationTitle("Country")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func localizedCountryName(_ code: String) -> String {
+        languagePreference.locale.localizedString(forRegionCode: code)
+            ?? LocationCatalog.countryByID[code]?.name
+            ?? code
+    }
+}
+
+private struct RegionFilterPicker: View {
+    let countryCode: String
+    let levelLabel: String
+    let selectedRegionID: String?
+    var includesUnrestrictedOption = true
+    let selection: (RegionOption?) -> Void
+    @State private var regions: [RegionOption] = []
+    @State private var query = ""
+    @State private var isLoading = true
+
+    private var filteredRegions: [RegionOption] {
+        guard !query.isEmpty else { return regions }
+        return regions.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+                || $0.alternateName.localizedCaseInsensitiveContains(query)
+                || $0.id.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var body: some View {
+        List {
+            if includesUnrestrictedOption {
+                Button {
+                    selection(nil)
+                } label: {
+                    optionRow(title: String(localized: "Any"), isSelected: selectedRegionID == nil)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if isLoading {
+                HStack {
+                    Spacer()
+                    ProgressView("Loading regions…")
+                    Spacer()
+                }
+            } else if regions.isEmpty {
+                ContentUnavailableView(
+                    "Regions Unavailable",
+                    systemImage: "map",
+                    description: Text("No regional data is available for this country.")
+                )
+            } else if filteredRegions.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else {
+                ForEach(filteredRegions) { region in
+                    Button {
+                        selection(region)
+                    } label: {
+                        optionRow(title: region.name, isSelected: selectedRegionID == region.id)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .searchable(text: $query, prompt: "Search regions")
+        .navigationTitle(levelLabel)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: countryCode) {
+            isLoading = true
+            await Task.yield()
+            regions = LocationCatalog.regions(countryCode: countryCode)
+            isLoading = false
+        }
+    }
+
+    private func optionRow(title: String, isSelected: Bool) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if isSelected { Image(systemName: "checkmark.circle.fill") }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+private struct CityFilterPicker: View {
+    let regionID: String
+    let selectedCityID: String?
+    var includesUnrestrictedOption = true
+    let selection: (CityOption?) -> Void
+    @State private var cities: [CityOption] = []
+    @State private var query = ""
+    @State private var isLoading = true
+
+    private var filteredCities: [CityOption] {
+        guard !query.isEmpty else { return cities }
+        let normalized = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+        return cities.filter { $0.searchableText.contains(normalized) }
+    }
+
+    var body: some View {
+        List {
+            if includesUnrestrictedOption {
+                Button {
+                    selection(nil)
+                } label: {
+                    optionRow(title: String(localized: "Any City"), isSelected: selectedCityID == nil)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if isLoading {
+                HStack {
+                    Spacer()
+                    ProgressView("Loading cities…")
+                    Spacer()
+                }
+            } else if cities.isEmpty {
+                ContentUnavailableView(
+                    "Cities Unavailable",
+                    systemImage: "building.2",
+                    description: Text("No city data is available for this region.")
+                )
+            } else if filteredCities.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else {
+                ForEach(filteredCities) { city in
+                    Button {
+                        selection(city)
+                    } label: {
+                        optionRow(title: city.name, isSelected: selectedCityID == city.id)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .searchable(text: $query, prompt: "Search cities")
+        .navigationTitle("City")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: regionID) {
+            isLoading = true
+            await Task.yield()
+            cities = LocationCatalog.cities(regionID: regionID, pageSize: Int.max)
+            isLoading = false
+        }
+    }
+
+    private func optionRow(title: String, isSelected: Bool) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if isSelected { Image(systemName: "checkmark.circle.fill") }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+private struct IntegerRangeSlider: View {
+    let title: LocalizedStringKey
+    @Binding var lowerValue: Int
+    @Binding var upperValue: Int
+    let bounds: ClosedRange<Int>
+    let step: Int
+    let lowerAccessibilityLabel: LocalizedStringKey
+    let upperAccessibilityLabel: LocalizedStringKey
+    let valueDescription: (Int) -> String
+    let theme: AppDesign
+
+    @State private var lowerDragStart: Int?
+    @State private var upperDragStart: Int?
+    @State private var upperDragStartedOverlapping = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(valueDescription(lowerValue)) – \(valueDescription(upperValue))")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(theme.secondaryText)
+            }
+
+            GeometryReader { proxy in
+                let usableWidth = max(proxy.size.width - 24, 1)
+                let lowerX = position(for: lowerValue, width: usableWidth) + 12
+                let upperX = position(for: upperValue, width: usableWidth) + 12
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(theme.separator)
+                        .frame(height: 4)
+                        .padding(.horizontal, 12)
+
+                    Capsule()
+                        .fill(theme.cultural)
+                        .frame(width: max(upperX - lowerX, 0), height: 4)
+                        .offset(x: lowerX)
+
+                    sliderHandle(
+                        value: lowerValue,
+                        accessibilityLabel: lowerAccessibilityLabel,
+                        adjust: adjustLower,
+                        drag: DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                if lowerDragStart == nil { lowerDragStart = lowerValue }
+                                let start = lowerDragStart ?? lowerValue
+                                lowerValue = clampedLower(start + delta(for: value.translation.width, width: usableWidth))
+                            }
+                            .onEnded { _ in lowerDragStart = nil }
+                    )
+                    .position(x: lowerX, y: 22)
+                    .zIndex(lowerValue == upperValue ? 0 : 1)
+
+                    sliderHandle(
+                        value: upperValue,
+                        accessibilityLabel: upperAccessibilityLabel,
+                        adjust: adjustUpper,
+                        drag: DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                if upperDragStart == nil {
+                                    upperDragStart = upperValue
+                                    upperDragStartedOverlapping = lowerValue == upperValue
+                                }
+                                let start = upperDragStart ?? upperValue
+                                let translatedValue = start + delta(for: value.translation.width, width: usableWidth)
+                                if upperDragStartedOverlapping, value.translation.width < 0 {
+                                    lowerValue = clampedLower(translatedValue)
+                                } else {
+                                    upperValue = clampedUpper(translatedValue)
+                                }
+                            }
+                            .onEnded { _ in
+                                upperDragStart = nil
+                                upperDragStartedOverlapping = false
+                            }
+                    )
+                    .position(x: upperX, y: 22)
+                    .zIndex(lowerValue == upperValue ? 1 : 0)
+                }
+            }
+            .frame(height: 44)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func sliderHandle<G: Gesture>(
+        value: Int,
+        accessibilityLabel: LocalizedStringKey,
+        adjust: @escaping (AccessibilityAdjustmentDirection) -> Void,
+        drag: G
+    ) -> some View {
+        ZStack {
+            Color.clear
+                .frame(width: 44, height: 44)
+            Circle()
+                .fill(theme.elevated)
+                .frame(width: 24, height: 24)
+                .overlay(Circle().stroke(theme.cultural, lineWidth: 3))
+                .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+        }
+        .contentShape(Rectangle())
+        .gesture(drag)
+        .accessibilityElement()
+        .accessibilityLabel(Text(accessibilityLabel))
+        .accessibilityValue(Text(valueDescription(value)))
+        .accessibilityAdjustableAction(adjust)
+    }
+
+    private func position(for value: Int, width: CGFloat) -> CGFloat {
+        let span = max(bounds.upperBound - bounds.lowerBound, 1)
+        return CGFloat(value - bounds.lowerBound) / CGFloat(span) * width
+    }
+
+    private func delta(for translation: CGFloat, width: CGFloat) -> Int {
+        let span = bounds.upperBound - bounds.lowerBound
+        let raw = Int((translation / width * CGFloat(span)).rounded())
+        return Int((Double(raw) / Double(step)).rounded()) * step
+    }
+
+    private func clampedLower(_ value: Int) -> Int {
+        min(max(snapped(value), bounds.lowerBound), upperValue)
+    }
+
+    private func clampedUpper(_ value: Int) -> Int {
+        max(min(snapped(value), bounds.upperBound), lowerValue)
+    }
+
+    private func snapped(_ value: Int) -> Int {
+        let offset = value - bounds.lowerBound
+        return bounds.lowerBound + Int((Double(offset) / Double(step)).rounded()) * step
+    }
+
+    private func adjustLower(_ direction: AccessibilityAdjustmentDirection) {
+        switch direction {
+        case .increment: lowerValue = clampedLower(lowerValue + step)
+        case .decrement: lowerValue = clampedLower(lowerValue - step)
+        @unknown default: break
+        }
+    }
+
+    private func adjustUpper(_ direction: AccessibilityAdjustmentDirection) {
+        switch direction {
+        case .increment: upperValue = clampedUpper(upperValue + step)
+        case .decrement: upperValue = clampedUpper(upperValue - step)
+        @unknown default: break
         }
     }
 }
@@ -2083,7 +2595,7 @@ private struct ConversationView: View {
                         } label: {
                             Image(systemName: isVoiceMode ? "keyboard" : "mic.fill")
                                 .font(.title3)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 44, height: 44)
                         }
                         .accessibilityLabel(isVoiceMode ? String(localized: "Switch to text input") : String(localized: "Switch to voice input"))
 
@@ -2595,7 +3107,7 @@ private struct VoiceHoldControl: View {
                 .font(.caption)
                 .foregroundStyle(controller.isCancelling ? theme.accent : theme.secondaryText)
                 .lineLimit(1)
-            Text(controller.isRecording ? String(localized: "Release to Send · Slide Up to Cancel") : String(localized: "Hold to Talk"))
+            Text(controlTitle)
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 11)
@@ -2606,7 +3118,7 @@ private struct VoiceHoldControl: View {
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
                             if gestureID == nil {
-                                let id = controller.startGesture()
+                                guard let id = controller.startGesture() else { return }
                                 gestureID = id
                                 Task { await controller.beginGesture(id) }
                             }
@@ -2627,12 +3139,20 @@ private struct VoiceHoldControl: View {
     private var statusText: String {
         if controller.isCancelling { return String(localized: "Release to Cancel") }
         if controller.isRecording { return String(format: String(localized: "Recording %.1f seconds"), controller.elapsed) }
+        if controller.isPreparing { return String(localized: "Preparing…") }
         return controller.statusMessage ?? String(localized: "Hold to record. Slide up to cancel.")
+    }
+
+    private var controlTitle: String {
+        if controller.isRecording { return String(localized: "Release to Send · Slide Up to Cancel") }
+        if controller.isPreparing { return String(localized: "Preparing…") }
+        return String(localized: "Hold to Talk")
     }
 
     private var controlBackground: Color {
         if controller.isCancelling { return theme.accent }
         if controller.isRecording { return theme.cultural }
+        if controller.isPressing { return theme.surface.opacity(0.72) }
         return theme.surface
     }
 }

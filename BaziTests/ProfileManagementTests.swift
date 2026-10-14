@@ -425,4 +425,181 @@ struct MatchCardDataTests {
         try repository.updateDelivery(.sent, messageID: messageID, ownerUserID: "voice-owner-a")
         #expect(repository.messages(candidateID: candidateID, ownerUserID: "voice-owner-a").first?.delivery == .sent)
     }
+
+    @Test("语音按下反馈同步且重复启动被拒绝")
+    @MainActor
+    func voiceTouchDownFeedbackAndDuplicatePrevention() {
+        let controller = VoiceRecorderController()
+        let clock = ContinuousClock()
+        let startedAt = clock.now
+
+        let gestureID = controller.startGesture()
+        let feedbackLatency = startedAt.duration(to: clock.now)
+
+        #expect(gestureID != nil)
+        #expect(controller.isPressing)
+        #expect(controller.isPreparing)
+        #expect(!controller.isRecording)
+        #expect(feedbackLatency < .milliseconds(100))
+        #expect(controller.startGesture() == nil)
+
+        controller.cancelRecording()
+    }
+
+    @Test("启动中的松手会使待处理录音失效")
+    @MainActor
+    func voiceReleaseDuringStartup() throws {
+        let controller = VoiceRecorderController()
+        let gestureID = try #require(controller.startGesture())
+
+        #expect(controller.finishGesture(gestureID) == nil)
+        #expect(!controller.isPressing)
+        #expect(!controller.isPreparing)
+        #expect(!controller.isRecording)
+    }
+
+    @Test("多选家乡国家使用稳定代码并保留安全过滤")
+    func hometownCountryMultiSelectionFiltersByAnySelectedCountry() throws {
+        let store = AppStore()
+        store.candidates = Candidate.demoCandidates
+        let availableCodes = Set(store.candidates.compactMap { candidate in
+            candidate.hometownCityID.flatMap(LocationCatalog.city(id:))?.countryCode
+        })
+        let selectedCodes = Set(try #require(Array(availableCodes).sorted().prefix(2).count == 2
+            ? Array(Array(availableCodes).sorted().prefix(2))
+            : nil))
+        var preferences = MatchingPreferences.defaultValue
+        preferences.hometownCountryCodes = selectedCodes
+        store.applyMatchingPreferences(preferences)
+
+        let expected = store.candidates.filter { candidate in
+            candidate.hometownCityID
+                .flatMap(LocationCatalog.city(id:))
+                .map { selectedCodes.contains($0.countryCode) } == true
+        }
+        #expect(Set(store.visibleCandidates.map(\.id)) == Set(expected.map(\.id)))
+
+        if let blocked = expected.first {
+            store.blockedCandidateIDs.insert(blocked.id)
+            #expect(!store.visibleCandidates.contains { $0.id == blocked.id })
+        }
+    }
+
+    @Test("匹配偏好重启持久化且重置为不限国家")
+    func matchingPreferencesPersistenceAndReset() {
+        let key = "matchingPreferences.demo-user"
+        let previous = UserDefaults.standard.data(forKey: key)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+
+        let store = AppStore()
+        var preferences = MatchingPreferences.defaultValue
+        preferences.minimumAge = 25
+        preferences.maximumAge = 42
+        preferences.minimumHeight = 155
+        preferences.maximumHeight = 188
+        preferences.hometownCountryCodes = ["CN", "CA"]
+        store.applyMatchingPreferences(preferences)
+
+        let relaunched = AppStore()
+        #expect(relaunched.matchingPreferences == preferences)
+
+        relaunched.resetMatchingPreferences()
+        #expect(relaunched.matchingPreferences == .defaultValue)
+        #expect(relaunched.matchingPreferences.hometownCountryCodes.isEmpty)
+    }
+
+    @Test("旧城市偏好迁移为家乡国家代码")
+    func legacyHometownCityMigratesToCountry() throws {
+        let city = try #require(Candidate.demoCandidates.compactMap(\.hometownCityID).first)
+        let countryCode = try #require(LocationCatalog.city(id: city)?.countryCode)
+        let data = try JSONSerialization.data(withJSONObject: [
+            "minimumAge": 18,
+            "maximumAge": 80,
+            "minimumHeight": 140,
+            "maximumHeight": 210,
+            "hometownCityID": city
+        ])
+
+        let preferences = try JSONDecoder().decode(MatchingPreferences.self, from: data)
+        #expect(preferences.hometownCountryCodes == [countryCode])
+        #expect(preferences.hometownRegionIDsByCountry[countryCode] == LocationCatalog.city(id: city)?.regionID)
+        #expect(preferences.hometownCityIDsByCountry[countryCode] == city)
+    }
+
+    @Test("五个支持国家的行政区与城市保持有效父子关系")
+    func supportedCountryRegionCityRelationships() throws {
+        #expect(Set(LocationCatalog.countries.map(\.id)) == ["CN", "US", "CA", "GB", "AU"])
+
+        for country in LocationCatalog.countries {
+            let regions = LocationCatalog.regions(countryCode: country.id)
+            #expect(!regions.isEmpty)
+            #expect(regions.allSatisfy { $0.countryCode == country.id })
+
+            let pair = regions.lazy.compactMap { region -> (RegionOption, CityOption)? in
+                guard let city = LocationCatalog.cities(regionID: region.id, pageSize: 1).first else { return nil }
+                return (region, city)
+            }.first
+            let (region, city) = try #require(pair)
+            #expect(city.countryCode == country.id)
+            #expect(city.regionID == region.id)
+            #expect(LocationCatalog.city(id: city.id)?.id == city.id)
+        }
+    }
+
+    @Test("改变级联父级只清除对应国家的不兼容子级")
+    func changingCascadeParentClearsOnlyIncompatibleChildren() throws {
+        let chinaRegions = LocationCatalog.regions(countryCode: "CN")
+        let firstChinaRegion = try #require(chinaRegions.first { !LocationCatalog.cities(regionID: $0.id, pageSize: 1).isEmpty })
+        let secondChinaRegion = try #require(chinaRegions.first { $0.id != firstChinaRegion.id })
+        let chinaCity = try #require(LocationCatalog.cities(regionID: firstChinaRegion.id, pageSize: 1).first)
+        let canadaRegion = try #require(LocationCatalog.regions(countryCode: "CA").first { !LocationCatalog.cities(regionID: $0.id, pageSize: 1).isEmpty })
+        let canadaCity = try #require(LocationCatalog.cities(regionID: canadaRegion.id, pageSize: 1).first)
+
+        var preferences = MatchingPreferences.defaultValue
+        preferences.setHometownCountry("CN", selected: true)
+        preferences.setHometownRegion(firstChinaRegion.id, for: "CN")
+        preferences.setHometownCity(chinaCity.id, for: "CN")
+        preferences.setHometownCountry("CA", selected: true)
+        preferences.setHometownRegion(canadaRegion.id, for: "CA")
+        preferences.setHometownCity(canadaCity.id, for: "CA")
+
+        preferences.setHometownRegion(secondChinaRegion.id, for: "CN")
+        #expect(preferences.hometownCityIDsByCountry["CN"] == nil)
+        #expect(preferences.hometownCityIDsByCountry["CA"] == canadaCity.id)
+
+        preferences.setHometownCountry("CN", selected: false)
+        #expect(preferences.hometownRegionIDsByCountry["CN"] == nil)
+        #expect(preferences.hometownCountryCodes.contains("CA"))
+        #expect(preferences.hometownCityIDsByCountry["CA"] == canadaCity.id)
+    }
+
+    @Test("城市级家乡筛选与另一国家条件使用任一匹配")
+    func cascadingHometownFilteringUsesAnyCountrySelection() throws {
+        let store = AppStore()
+        store.blockedCandidateIDs = []
+        store.blockedByCandidateIDs = []
+        store.candidates = Candidate.demoCandidates
+        let target = try #require(store.candidates.first { $0.hometownCityID.flatMap(LocationCatalog.city(id:)) != nil })
+        let targetCity = try #require(LocationCatalog.city(id: target.hometownCityID))
+        let otherCountry = try #require(LocationCatalog.countries.first { $0.id != targetCity.countryCode })
+
+        var preferences = MatchingPreferences.defaultValue
+        preferences.setHometownCountry(targetCity.countryCode, selected: true)
+        preferences.setHometownRegion(targetCity.regionID, for: targetCity.countryCode)
+        preferences.setHometownCity(targetCity.id, for: targetCity.countryCode)
+        preferences.setHometownCountry(otherCountry.id, selected: true)
+        store.applyMatchingPreferences(preferences)
+
+        #expect(store.visibleCandidates.allSatisfy { candidate in
+            guard let city = LocationCatalog.city(id: candidate.hometownCityID) else { return false }
+            return city.id == targetCity.id || city.countryCode == otherCountry.id
+        })
+        #expect(store.visibleCandidates.contains { $0.id == target.id })
+    }
 }

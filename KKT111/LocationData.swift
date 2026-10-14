@@ -1,18 +1,18 @@
 import Foundation
 
-struct CountryOption: Identifiable, Hashable {
+struct CountryOption: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
 }
 
-struct RegionOption: Identifiable, Hashable {
+struct RegionOption: Identifiable, Hashable, Sendable {
     let id: String
     let countryCode: String
     let name: String
     let alternateName: String
 }
 
-struct CityOption: Identifiable, Hashable {
+struct CityOption: Identifiable, Hashable, Sendable {
     let id: String
     let countryCode: String
     let regionID: String
