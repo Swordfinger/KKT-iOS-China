@@ -178,6 +178,63 @@ struct AccountIntegrationTests {
         #expect(store.toastMessage == String(localized: "Some local data could not be deleted. Please try again."))
     }
 
+    @Test("退出再登录后旧批次不能继续导入照片")
+    func stalePhotoSelectionCannotResumeAfterSignOut() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let store = fixture.makeStore()
+        store.signInForDemo()
+        await waitUntil { !store.isLoading }
+        let revision = store.accountRevision
+        let pendingID = try #require(store.beginProfileUpload(accountRevision: revision))
+        store.signOut()
+        await waitUntil { !store.isLoading }
+        store.signInForDemo()
+        await waitUntil { !store.isLoading }
+        #expect(store.accountRevision != revision)
+        #expect(store.beginProfileUpload(accountRevision: revision) == nil)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+        }
+        await store.importProfilePhoto(data: try #require(image.pngData()), uploadID: pendingID)
+        #expect(store.publicProfile.photos.isEmpty)
+        #expect(store.pendingProfileUploads.isEmpty)
+        #expect(try fixture.profiles.load(ownerUserID: store.currentUserID).photos.isEmpty)
+        #expect(store.beginProfileUpload(accountRevision: store.accountRevision) != nil)
+    }
+
+    @Test("取消或账号不匹配的翻译响应不会写缓存，空结果允许重试")
+    func staleTranslationDoesNotRecreateAccountCache() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let controller = MessageTranslationController(defaults: fixture.defaults)
+        let messageID = UUID()
+        controller.request(messageID: messageID, sourceText: "Hello world", target: .simplifiedChinese, ownerUserID: "a")
+        let stale = try #require(controller.currentRequest)
+        controller.cancelAll()
+        controller.complete(stale, translatedText: "你好世界", ownerUserID: "a")
+        controller.fail(stale, message: "Late failure")
+        #expect(controller.states.isEmpty && controller.pendingRequests.isEmpty)
+        #expect(fixture.defaults.object(forKey: LocalAccountStorage.translationKey("a")) == nil)
+
+        controller.request(messageID: messageID, sourceText: "Hello world", target: .simplifiedChinese, ownerUserID: "b")
+        let current = try #require(controller.currentRequest)
+        controller.complete(current, translatedText: "你好世界", ownerUserID: "a")
+        #expect(controller.currentRequest?.id == current.id)
+        #expect(fixture.defaults.object(forKey: LocalAccountStorage.translationKey("a")) == nil)
+        #expect(fixture.defaults.object(forKey: LocalAccountStorage.translationKey("b")) == nil)
+        controller.complete(current, translatedText: "  ", ownerUserID: "b")
+        #expect(controller.currentRequest == nil)
+        #expect(controller.states[messageID]?.isTranslating == false)
+        #expect(controller.states[messageID]?.errorMessage != nil)
+        controller.request(messageID: messageID, sourceText: "Hello world", target: .simplifiedChinese, ownerUserID: "b")
+        let retry = try #require(controller.currentRequest)
+        controller.complete(retry, translatedText: "你好世界", ownerUserID: "b")
+        #expect(fixture.defaults.object(forKey: LocalAccountStorage.translationKey("a")) == nil)
+        #expect(fixture.defaults.object(forKey: LocalAccountStorage.translationKey("b")) != nil)
+    }
+
     @Test("云端登录、两表保存、重启恢复和切换账号通过同一HTTP客户端")
     func cloudLifecycleThroughHTTP() async throws {
         let fixture = try Fixture()

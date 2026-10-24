@@ -2713,23 +2713,29 @@ private struct ConversationView: View {
         }
         .translationTask(translationConfiguration) { session in
             guard let request = messageTranslation.currentRequest else { return }
+            let revision = store.accountRevision
+            let owner = store.currentUserID
+            guard request.ownerUserID == owner else { return }
             do {
                 let availability = LanguageAvailability()
                 let status = await availability.status(
                     from: request.target.sourceLanguage,
                     to: request.target.localeLanguage
                 )
+                guard store.accountRevision == revision, !Task.isCancelled else { return }
                 guard status != .unsupported else {
                     messageTranslation.fail(request, message: String(localized: "This device doesn't support translation for this language pair."))
                     return
                 }
                 let response = try await session.translate(request.sourceText)
+                guard store.accountRevision == revision, !Task.isCancelled else { return }
                 messageTranslation.complete(
                     request,
                     translatedText: response.targetText,
-                    ownerUserID: store.currentUserID
+                    ownerUserID: owner
                 )
             } catch {
+                guard store.accountRevision == revision, !Task.isCancelled else { return }
                 messageTranslation.fail(request, message: String(localized: "Translation failed. Check your network connection or language download, then try again."))
             }
         }
@@ -2753,6 +2759,7 @@ private struct ConversationView: View {
         .onAppear { store.markRead(conversationID) }
         .onDisappear {
             voiceTranscription.cancelAll()
+            messageTranslation.cancelAll()
             voiceRecorder.cancelRecording()
             voicePlayback.stop()
         }

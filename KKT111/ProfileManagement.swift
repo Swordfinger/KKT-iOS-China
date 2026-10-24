@@ -443,6 +443,7 @@ struct AvatarEditorControl: View {
         )
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
+            let revision = store.accountRevision
             isLoadingSelection = true
             Task {
                 defer {
@@ -454,8 +455,10 @@ struct AvatarEditorControl: View {
                           let image = UIImage(data: data)?.normalized() else {
                         throw ProfileStorageError.invalidImage
                     }
+                    guard store.accountRevision == revision, store.isSignedIn else { return }
                     candidateImage = image
                 } catch {
+                    guard store.accountRevision == revision, store.isSignedIn else { return }
                     store.toastMessage = String(localized: "Couldn't load the photo. Your previous avatar was kept. \(error.localizedDescription)")
                 }
             }
@@ -705,16 +708,19 @@ private struct PublicPhotoEditorSection: View {
                 .controlSize(.large)
                 .disabled(remainingCapacity == 0)
                 .onChange(of: pickerItems) { _, items in
+                    let revision = store.accountRevision
                     Task {
                         let acceptedItems = items.prefix(remainingCapacity)
                         for item in acceptedItems {
-                            let uploadID = store.beginProfileUpload()
+                            guard let uploadID = store.beginProfileUpload(accountRevision: revision) else { return }
                             do {
                                 guard let data = try await item.loadTransferable(type: Data.self) else {
                                     throw ProfileStorageError.invalidImage
                                 }
+                                guard store.accountRevision == revision, store.isSignedIn else { return }
                                 await store.importProfilePhoto(data: data, uploadID: uploadID)
                             } catch {
+                                guard store.accountRevision == revision, store.isSignedIn else { return }
                                 store.failProfileUpload(uploadID, error: error)
                             }
                         }

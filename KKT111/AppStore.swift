@@ -43,7 +43,7 @@ final class AppStore {
     private var remarkRevision = 0
 
     @ObservationIgnored private let cloudClient: CloudBaseClient
-    @ObservationIgnored private var accountRevision = UUID()
+    @ObservationIgnored private(set) var accountRevision = UUID()
     @ObservationIgnored private var attemptedSessionRestore = false
 
     var isCloudAccount: Bool { authenticatedProvider == .cloudBase }
@@ -1064,7 +1064,8 @@ final class AppStore {
         }
     }
 
-    func beginProfileUpload() -> UUID {
+    func beginProfileUpload(accountRevision expectedRevision: UUID) -> UUID? {
+        guard isSignedIn, accountRevision == expectedRevision else { return nil }
         let uploadID = UUID()
         pendingProfileUploads.append(PendingProfileUpload(id: uploadID, data: Data(), progress: 0.08, errorMessage: nil))
         return uploadID
