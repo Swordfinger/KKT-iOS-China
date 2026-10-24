@@ -293,7 +293,7 @@ final class MessageTranslationController {
     }
 
     private func storageKey(ownerUserID: String) -> String {
-        "messageTranslations.\(ownerUserID)"
+        LocalAccountStorage.translationKey(ownerUserID)
     }
 
     private func cachedRecord(

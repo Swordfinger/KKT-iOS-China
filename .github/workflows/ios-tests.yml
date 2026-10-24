@@ -1,0 +1,128 @@
+name: iOS tests
+
+on:
+  push:
+    branches: [main, 'codex/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Xcode 27 tests and Release build
+    # The project uses the Xcode 27 project format and iOS 27 deployment target.
+    # Available image: https://github.com/actions/runner-images
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Select an available iPhone simulator
+        id: simulator
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+
+          devices = json.loads(subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "--json"], text=True
+          ))["devices"]
+          choices = []
+          for runtime, entries in devices.items():
+              match = re.search(r"\.iOS-(\d+)-(\d+)", runtime)
+              if not match or int(match.group(1)) < 27:
+                  continue
+              version = (int(match.group(1)), int(match.group(2)))
+              for device in entries:
+                  if device.get("isAvailable") and device["name"].startswith("iPhone"):
+                      choices.append((version, device["name"], device["udid"]))
+          if not choices:
+              raise SystemExit("No available iPhone simulator with iOS 27 or newer.")
+          version, name, identifier = sorted(choices)[0]
+          print(f"Using {name}, iOS {version[0]}.{version[1]} ({identifier})")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"id={identifier}\n")
+          PY
+
+      - name: Run app and CloudBase unit tests
+        env:
+          SIMULATOR_ID: ${{ steps.simulator.outputs.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/ci-results
+          # Tests inject synthetic sessions and URLProtocol responses. The host app
+          # also receives a non-live environment, including on fork pull requests.
+          xcodebuild test \
+            -project KKT111.xcodeproj \
+            -scheme MyApp \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -destination-timeout 180 \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath build/ci-results/MyApp.xcresult \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO \
+            INFOPLIST_KEY_CLOUD_BASE_ENV_ID=ci-no-live-backend \
+            | tee build/ci-results/MyApp.log
+
+      - name: Run independent regression suite
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        env:
+          SIMULATOR_ID: ${{ steps.simulator.outputs.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/ci-results
+          xcodebuild test \
+            -project KKT111.xcodeproj \
+            -scheme MyAppTests \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -destination-timeout 180 \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath build/ci-results/MyAppTests.xcresult \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO \
+            INFOPLIST_KEY_CLOUD_BASE_ENV_ID=ci-no-live-backend \
+            | tee build/ci-results/MyAppTests.log
+
+      - name: Build Release for iOS simulator
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/ci-results
+          xcodebuild build \
+            -project KKT111.xcodeproj \
+            -scheme MyApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ReleaseDerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            INFOPLIST_KEY_CLOUD_BASE_ENV_ID=ci-no-live-backend \
+            | tee build/ci-results/Release.log
+
+      - name: Upload failed test results and build logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-test-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/ci-results/
+          if-no-files-found: ignore
+          retention-days: 7

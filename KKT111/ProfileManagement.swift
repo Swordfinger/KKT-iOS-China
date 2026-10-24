@@ -254,7 +254,10 @@ struct LocalProfileRepository {
 
     func deleteAll(ownerUserID: String) throws {
         guard !ownerUserID.isEmpty else { throw ProfileStorageError.unauthorized }
-        try? FileManager.default.removeItem(at: userDirectory(ownerUserID: ownerUserID))
+        let directory = userDirectory(ownerUserID: ownerUserID)
+        if FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+        }
     }
 
     private func save(_ profile: EditablePublicProfile, ownerUserID: String) throws {
@@ -893,8 +896,10 @@ struct EditPublicProfileView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button {
-                    if store.saveIntroduction(introduction) {
-                        introduction = store.publicProfile.introduction
+                    Task {
+                        if await store.saveIntroductionToAccount(introduction) {
+                            introduction = store.publicProfile.introduction
+                        }
                     }
                 } label: {
                     if store.isProfileSaving {

@@ -1,6 +1,7 @@
 import Foundation
 
 enum AuthenticationProvider: String, Codable {
+    case cloudBase
     case apple
     case weChat
     case development

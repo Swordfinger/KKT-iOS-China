@@ -77,9 +77,18 @@ final class VoiceTranscriptionController {
     private var recognitionTasks: [UUID: [SFSpeechRecognitionTask]] = [:]
     private var recognitionProgress: [UUID: RecognitionProgress] = [:]
     private let defaults: UserDefaults
+    private var cancellationRevision = UUID()
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    func cancelAll() {
+        cancellationRevision = UUID()
+        recognitionTasks.values.flatMap { $0 }.forEach { $0.cancel() }
+        recognitionTasks.removeAll()
+        recognitionProgress.removeAll()
+        states.removeAll()
     }
 
     func state(for messageID: UUID, ownerUserID: String) -> VoiceTranscriptState {
@@ -128,8 +137,10 @@ final class VoiceTranscriptionController {
         current.errorMessage = nil
         states[messageID] = current
 
+        let revision = cancellationRevision
         Task {
             let authorization = await requestAuthorization()
+            guard cancellationRevision == revision else { return }
             guard authorization == .authorized else {
                 var failed = state(for: messageID, ownerUserID: ownerUserID)
                 failed.isTranscribing = false
@@ -369,7 +380,7 @@ final class VoiceTranscriptionController {
     }
 
     private func cacheKey(ownerUserID: String) -> String {
-        "voiceTranscripts.\(ownerUserID)"
+        LocalAccountStorage.transcriptKey(ownerUserID)
     }
 
     private func cachedTranscript(for messageID: UUID, ownerUserID: String) -> CachedVoiceTranscript? {

@@ -4,6 +4,7 @@ import Translation
 
 struct ContentView: View {
     @State private var store = AppStore()
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var theme: AppDesign {
@@ -25,6 +26,7 @@ struct ContentView: View {
                     .transition(stepTransition)
             case .complete:
                 MainTabView(store: store)
+                    .id(store.currentUserID)
                     .transition(.opacity)
             }
         }
@@ -32,6 +34,10 @@ struct ContentView: View {
         .preferredColorScheme(store.appearanceMode.preferredColorScheme)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: store.onboardingStep)
         .sensoryFeedback(.success, trigger: store.conversations.count)
+        .task { await store.restoreCloudSessionIfNeeded() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { store.persistLocalAccount() }
+        }
         .alert(
             "KKT",
             isPresented: Binding(
@@ -59,6 +65,8 @@ private struct WelcomeView: View {
     @State private var threadProgress: CGFloat = 0
     @State private var contentVisible = false
     @State private var actionsVisible = false
+    @State private var username = ""
+    @State private var password = ""
 
     private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
 
@@ -85,32 +93,38 @@ private struct WelcomeView: View {
                 Spacer(minLength: 54)
 
                 VStack(spacing: 12) {
-                    Button {
-                        store.signInWithWeChat()
-                    } label: {
-                        Label("Continue with WeChat", systemImage: "message.fill")
-                    }
-                    .buttonStyle(PrimaryActionButtonStyle(theme: theme))
-                    .accessibilityHint("Requires WeChat and completed Open Platform configuration")
-
-                    SignInWithAppleButton(.continue) { request in
-                        request.requestedScopes = [.fullName, .email]
-                    } onCompletion: { result in
-                        switch result {
-                        case .success:
-                            store.signInForDemo(provider: .apple)
-                        case .failure(let error):
-                            store.toastMessage = String(localized: "Apple sign-in was not completed: \(error.localizedDescription)")
+                    TextField("Username", text: $username)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(14)
+                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .padding(14)
+                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    Button("Sign In") {
+                        let submittedPassword = password
+                        password = ""
+                        Task {
+                            _ = await store.signInWithAccount(
+                                username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+                                password: submittedPassword
+                            )
                         }
                     }
-                    .signInWithAppleButtonStyle(store.appearanceMode == .night ? .white : .black)
-                    .frame(height: 52)
-
+                    .buttonStyle(PrimaryActionButtonStyle(theme: theme))
+                    .disabled(username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+                    Text("Sign in with an existing account. Contact support to create a test account.")
+                        .font(.footnote)
+                        .foregroundStyle(theme.secondaryText)
+                    #if DEBUG
                     Button("Try Demo Mode") {
                         store.signInForDemo()
                     }
                     .font(.subheadline.weight(.semibold))
                     .padding(.top, 4)
+                    #endif
                 }
                 .opacity(actionsVisible ? 1 : 0)
                 .offset(y: actionsVisible || reduceMotion ? 0 : 12)
@@ -119,6 +133,16 @@ private struct WelcomeView: View {
                 if store.isLoading {
                     ProgressView("Signing in securely…")
                         .padding(.top, 18)
+                }
+                if let message = store.networkError {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.top, 12)
+                    Button("Retry Restoring Sign-In") {
+                        Task { await store.retryCloudSessionRestore() }
+                    }
+                    .disabled(store.isLoading)
                 }
 
                 Spacer(minLength: 36)
@@ -296,21 +320,8 @@ private struct BirthSetupView: View {
                         theme: theme
                     )
 
-                    VStack(spacing: 16) {
-                        Picker("Calendar", selection: $store.draft.calendarKind) {
-                            ForEach(CalendarInputKind.allCases) { kind in
-                                Text(kind.rawValue).tag(kind)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-
-                        DatePicker("Date of Birth", selection: $store.draft.birthDate, in: ...Date.now, displayedComponents: .date)
-                        Toggle("I don't know my birth time", isOn: $store.draft.unknownBirthTime)
-                        if !store.draft.unknownBirthTime {
-                            DatePicker("Time of Birth", selection: $store.draft.birthTime, displayedComponents: .hourAndMinute)
-                        }
-                    }
-                    .premiumCard(theme: theme)
+                    BirthDateFields(draft: $store.draft)
+                        .premiumCard(theme: theme)
 
                     VStack(spacing: 2) {
                         NavigationLink {
@@ -352,7 +363,7 @@ private struct BirthSetupView: View {
                         theme: theme
                     )
 
-                    if !store.isAdult {
+                    if (try? BirthInput.gregorianDate(store.draft)) != nil && !store.isAdult {
                         InlineNotice(
                             icon: "exclamationmark.triangle.fill",
                             title: String(localized: "Age Requirement"),
@@ -365,7 +376,12 @@ private struct BirthSetupView: View {
                         store.completeBirthSetup()
                     }
                     .buttonStyle(PrimaryActionButtonStyle(theme: theme))
+                    .disabled(store.isProfileSaving)
+                    if store.isProfileSaving {
+                        ProgressView("Saving your profile…")
+                    }
                 }
+                .disabled(store.isProfileSaving)
                 .padding(.horizontal, AppDesign.pagePadding)
                 .padding(.bottom, 32)
             }
@@ -375,6 +391,7 @@ private struct BirthSetupView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Back") { store.onboardingStep = .profile }
+                        .disabled(store.isProfileSaving)
                 }
             }
         }
@@ -2735,6 +2752,7 @@ private struct ConversationView: View {
         }
         .onAppear { store.markRead(conversationID) }
         .onDisappear {
+            voiceTranscription.cancelAll()
             voiceRecorder.cancelRecording()
             voicePlayback.stop()
         }
@@ -3253,12 +3271,12 @@ private struct AccountView: View {
                 }
 
                 Section("Sign-In and Linked Accounts") {
-                    LabeledContent("Signed In With", value: store.authenticatedProvider == .weChat ? String(localized: "WeChat") : String(localized: "Apple or Demo Account"))
-                    Button(store.isWeChatLinked ? String(localized: "WeChat Linked") : String(localized: "Link WeChat Account")) { store.linkWeChat() }
-                        .disabled(store.isWeChatLinked || store.isLoading)
-                    Text("Both accounts are verified before linking. Accounts are never merged automatically based on a nickname or avatar.")
-                        .font(.caption)
-                        .foregroundStyle(theme.secondaryText)
+                    LabeledContent("Signed In With", value: store.authenticationLabel)
+                    if store.isCloudAccount {
+                        Text("Your profile and birth details sync to your account. Photos are stored on this device.")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                    }
                 }
 
                 Section("Privacy and Safety") {
@@ -3286,11 +3304,12 @@ private struct AccountView: View {
 
                 Section("Account") {
                     Button("Sign Out") {
-                        store.isSignedIn = false
-                        store.onboardingStep = .welcome
+                        store.signOut()
                     }
-                    Button("Delete Account and Associated Data", role: .destructive) {
-                        store.showDeleteConfirmation = true
+                    if !store.isCloudAccount {
+                        Button("Delete Demo Account and Local Data", role: .destructive) {
+                            store.showDeleteConfirmation = true
+                        }
                     }
                 }
             }
