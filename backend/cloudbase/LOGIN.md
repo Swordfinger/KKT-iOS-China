@@ -22,7 +22,7 @@
 2. 准备自己的 HTTPS Universal Link，例如 `https://login.example.com/wechat/`（这里只是示例，不能直接使用）。在域名部署 `/.well-known/apple-app-site-association`，其应用标识使用自己的 `TeamID.BundleID`，允许 `/wechat/*` 路径；在微信开放平台登记完全相同的链接。链接以 `/` 结尾。
 3. 复制 `Configuration/Login.local.xcconfig.example` 为 `Configuration/Login.local.xcconfig`，填写真实 AppID、Universal Link 和 `applinks:` 域名。文件已加入 `.gitignore`。xcconfig 里的 URL 使用 `https:/$()/...`，防止 `//` 被解析为注释。
 4. 示例中的 `CODE_SIGN_ENTITLEMENTS` 启用 `Configuration/WeChat.entitlements`。在 Apple 开发者账号及 provisioning profile 中启用 Associated Domains。仓库默认不填写任何真实微信配置，因此默认会提示尚未配置；用户名/手机登录可独立使用。
-5. Xcode 打开 `KKT111.xcodeproj`，解析本地 `Packages/WeChatSDK`。包装包固定腾讯官方 OpenSDK 2.0.9 下载 URL 和 SHA-256，支持 arm64 真机及 arm64/x86_64 模拟器。SDK 链接依赖和 `-ObjC` 已配置；不要另外重复集成 CocoaPods 版本。
+5. Xcode 打开 `KKT111.xcodeproj`，解析本地 `Packages/WeChatSDK`。包装包固定腾讯官方 OpenSDK 2.0.9 下载 URL 和 SHA-256，支持 arm64 真机及 arm64/x86_64 模拟器。SDK 链接依赖和 `-ObjC` 已配置，官方包附带的 `PrivacyInfo.xcprivacy` 原样作为 Swift Package 资源随 App 打包；不要另外重复集成 CocoaPods 版本。
 6. 在装有微信的签名 iPhone 上验证授权和回跳。`AppInfo.plist` 已配置 URL Scheme、查询白名单；`MyApp.swift` 接收 Scheme 和 Universal Link 回调。授权请求生成随机 state 并校验返回 state；拒绝、取消、打不开微信和超时不会写入会话。
 
 AppSecret 只放 CloudBase 服务端。App 源码和配置文件中不应出现 AppSecret、用户密码、access/refresh token、管理员或 service-role 密钥。环境 ID 和微信 AppID 本身不是密钥。
