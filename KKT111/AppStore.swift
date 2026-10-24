@@ -462,6 +462,7 @@ final class AppStore {
         restoreBlocks()
         restoreMatchingPreferences()
         defaults.set(false, forKey: LocalAccountStorage.demoSessionActive)
+        restoreLocationSelections()
         authenticatedProvider = .cloudBase
         isSignedIn = true
         selectedTab = .account
@@ -508,6 +509,10 @@ final class AppStore {
         cityBrowserPresented = false
         locationSearch = ""
         timeZoneSearch = ""
+        currentCityCountry = "CA"
+        currentCityRegion = "CA-BC"
+        birthCityCountry = "CA"
+        birthCityRegion = "CA-BC"
         selectedMatchCandidateID = nil
         isWeChatLinked = false
         isProfileSaving = false
@@ -636,6 +641,17 @@ final class AppStore {
         currentCityCountry = city.countryCode
         currentCityRegion = city.regionID
         if browsingCityID == nil { browsingCityID = city.id }
+    }
+
+    private func restoreLocationSelections() {
+        if let city = LocationCatalog.city(id: draft.cityID) {
+            currentCityCountry = city.countryCode
+            currentCityRegion = city.regionID
+        }
+        if let city = LocationCatalog.city(id: draft.birthCityID) {
+            birthCityCountry = city.countryCode
+            birthCityRegion = city.regionID
+        }
     }
 
     func selectBirthCity(_ city: CityOption) {
@@ -1301,6 +1317,7 @@ final class AppStore {
         restorePublicProfile()
         restoreIncomingLikes()
         // A previously saved conversation must not bypass a persisted block.
+        restoreLocationSelections()
         for index in conversations.indices where blockedCandidateIDs.contains(conversations[index].candidateID) {
             conversations[index].isBlocked = true
             conversations[index].isMatched = false

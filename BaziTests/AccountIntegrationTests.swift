@@ -158,6 +158,26 @@ struct AccountIntegrationTests {
         #expect(try fixture.local.load(ownerUserID: owner) == nil)
     }
 
+    @Test("录音文件删除失败时不宣称删号成功，保留重试入口")
+    func deletionFailureDoesNotReportSuccess() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let refusingVoice = LocalVoiceMessageRepository(
+            fileManager: RefusingRemovalFileManager(), rootURL: fixture.root.appending(path: "voice")
+        )
+        let store = fixture.makeStore(voiceRepository: refusingVoice)
+        store.signInForDemo()
+        await waitUntil { !store.isLoading }
+        let recording = fixture.root.appending(path: "cannot-delete.m4a")
+        try Data("audio fixture".utf8).write(to: recording)
+        let attachment = try fixture.voice.saveRecording(recording, duration: 2, messageID: UUID(), candidateID: UUID(),
+                                                          senderName: "我", ownerUserID: store.currentUserID)
+        store.deleteAccount()
+        #expect(store.isSignedIn)
+        #expect(fixture.voice.audioURL(for: attachment, ownerUserID: store.currentUserID) != nil)
+        #expect(store.toastMessage == String(localized: "Some local data could not be deleted. Please try again."))
+    }
+
     @Test("云端登录、两表保存、重启恢复和切换账号通过同一HTTP客户端")
     func cloudLifecycleThroughHTTP() async throws {
         let fixture = try Fixture()
@@ -200,6 +220,8 @@ struct AccountIntegrationTests {
         #expect(restarted.onboardingStep == .complete)
         #expect(restarted.draft.nickname == "入门测试")
         #expect(restarted.draft.birthYear == 1990)
+        #expect(restarted.currentCityCountry == "CN")
+        #expect(restarted.birthCityCountry == "CN")
         #expect(restarted.matchingPreferences.minimumAge == 30)
         #expect(restarted.candidates.isEmpty && restarted.conversations.isEmpty)
         #expect(await restarted.signInWithAccount(username: "account-b", password: "synthetic") == true)
@@ -207,6 +229,8 @@ struct AccountIntegrationTests {
         #expect(restarted.onboardingStep == .profile)
         #expect(restarted.draft.nickname.isEmpty)
         #expect(restarted.matchingPreferences == .defaultValue)
+        #expect(restarted.currentCityCountry == "CA")
+        #expect(restarted.birthCityCountry == "CA")
         #expect(restarted.publicProfile == .empty)
         #expect(restarted.culturalProfile.pillars.isEmpty)
         #expect(restarted.candidates.isEmpty && restarted.conversations.isEmpty)
@@ -271,10 +295,10 @@ struct AccountIntegrationTests {
             session = URLSession(configuration: configuration)
         }
 
-        func makeStore() -> AppStore {
+        func makeStore(voiceRepository: LocalVoiceMessageRepository? = nil) -> AppStore {
             let client = CloudBaseClient(environmentID: environment, urlSession: session, sessionStore: keychain, defaults: defaults)
             return AppStore(cloudClient: client, defaults: defaults, localAccountRepository: local,
-                            profileRepository: profiles, voiceMessageRepository: voice)
+                            profileRepository: profiles, voiceMessageRepository: voiceRepository ?? voice)
         }
 
         func cleanup() {
@@ -283,5 +307,9 @@ struct AccountIntegrationTests {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: root)
         }
+    }
+
+    private final class RefusingRemovalFileManager: FileManager, @unchecked Sendable {
+        override func removeItem(at URL: URL) throws { throw CocoaError(.fileWriteNoPermission) }
     }
 }

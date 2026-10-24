@@ -30,7 +30,7 @@ struct MatchCardDataTests {
         let store = AppStore()
         let candidate = Candidate.demoCandidates[0]
         store.draft.cityID = candidate.cityID
-        #expect(store.candidateDistanceLabel(candidate) == "同城（城市级）")
+        #expect(store.candidateDistanceLabel(candidate) == String(localized: "Same city", defaultValue: "同城（城市级）", comment: "City-level match badge"))
 
         store.draft.cityID = nil
         #expect(store.candidateDistanceLabel(candidate) == nil)
@@ -41,8 +41,9 @@ struct MatchCardDataTests {
         let store = AppStore()
         let candidate = Candidate.demoCandidates[0]
         let summary = store.candidateBaziSummary(candidate)
-        #expect(summary.contains("日主"))
-        #expect(!summary.contains("待完善"))
+        // The first seed was born on 1998-04-18 (乙未日). The day stem is
+        // invariant even when the surrounding sentence is displayed in English.
+        #expect(summary.contains("乙"))
     }
 
     @Test("浏览记录按候选稳定标识保存")
@@ -603,3 +604,4 @@ struct MatchCardDataTests {
         #expect(store.visibleCandidates.contains { $0.id == target.id })
     }
 }
+
