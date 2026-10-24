@@ -29,7 +29,7 @@ struct CloudBaseLoginTests {
                 #expect(body == ["phone_number": "+86 13800138000", "target": "USER"])
                 return .init(data: Data(#"{"verification_id":"sms-challenge","expires_in":600,"is_user":true}"#.utf8))
             case "/auth/v1/verification/verify":
-                #expect(body == ["verification_id": "sms-challenge", "verification_code": "123456"])
+                #expect(body == ["verification_id": "sms-challenge", "verification_code": "246810"])
                 return .init(data: Data(#"{"verification_token":"sms-token","expires_in":300}"#.utf8))
             case "/auth/v1/signin":
                 #expect(body == ["verification_token": "sms-token"])
@@ -41,11 +41,11 @@ struct CloudBaseLoginTests {
         let challenge = try await f.client.requestPhoneCode(phoneNumber: "13800138000")
         #expect(challenge.resendAfter.timeIntervalSinceNow > 55)
         #expect(challenge.expiresAt.timeIntervalSinceNow > 590)
-        let session = try await f.client.signIn(phoneChallenge: challenge, code: "123456")
+        let session = try await f.client.signIn(phoneChallenge: challenge, code: "246810")
         #expect(session.signInMethod == .phone)
         #expect(paths.read() == ["/auth/v1/verification", "/auth/v1/verification/verify", "/auth/v1/signin"])
         let saved = String(data: try #require(f.keychain.data), encoding: .utf8)!
-        #expect(!saved.contains("sms-token") && !saved.contains("sms-challenge") && !saved.contains("123456"))
+        #expect(!saved.contains("sms-token") && !saved.contains("sms-challenge") && !saved.contains("246810"))
         let restarted = CloudBaseClient(environmentID: f.environment, urlSession: f.session, sessionStore: f.keychain, defaults: f.defaults)
         #expect(try await restarted.restoreSession()?.signInMethod == .phone)
         await restarted.signOut()
@@ -94,7 +94,8 @@ struct CloudBaseLoginTests {
         CloudBaseTestURLProtocol.handle(host: f.host) { request in
             let path = request.url!.path
             paths.update { $0.append(path) }
-            let body = try JSONSerialization.jsonObject(with: cloudBaseTestRequestBody(request)) as? [String: Any]
+            let payload = cloudBaseTestRequestBody(request)
+            let body = payload.isEmpty ? [:] : try JSONSerialization.jsonObject(with: payload) as? [String: Any]
             switch path {
             case "/auth/v1/provider/token":
                 #expect(body?["provider_id"] as? String == "wx_open")
@@ -197,7 +198,7 @@ struct CloudBaseLoginTests {
         #expect(CloudBaseError.remote(status: 400, code: "captcha_required").requiresCaptcha)
     }
 
-    @Test("三种方式都呈现真实云账号并清除演示数据", arguments: CloudBaseSignInMethod.allLoginMethods)
+    @Test("三种方式都呈现真实云账号并清除演示数据", arguments: [CloudBaseSignInMethod.username, .phone, .weChat])
     func appStoreLogin(method: CloudBaseSignInMethod) async throws {
         let f = Fixture()
         defer { f.cleanup() }
@@ -263,10 +264,6 @@ struct CloudBaseLoginTests {
             CloudBaseTestURLProtocol.removeHandler(host: host)
         }
     }
-}
-
-private extension CloudBaseSignInMethod {
-    static var allLoginMethods: [Self] { [.username, .phone, .weChat] }
 }
 
 @MainActor
