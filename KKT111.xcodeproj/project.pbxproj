@@ -374,7 +374,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = KKT;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
-				INFOPLIST_KEY_NSCameraUsageDescription = "KKT 使用相机拍摄你的头像。照片仅在你确认后保存到个人资料。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Allow KKT to use the camera when you choose to take an avatar or a photo to share in chat.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "KKT 使用麦克风录制并发送语音消息。仅在你按住说话时录音。";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "KKT 使用语音识别将你选择的语音消息转换为文字。";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -419,7 +419,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = KKT;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
-				INFOPLIST_KEY_NSCameraUsageDescription = "KKT 使用相机拍摄你的头像。照片仅在你确认后保存到个人资料。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Allow KKT to use the camera when you choose to take an avatar or a photo to share in chat.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "KKT 使用麦克风录制并发送语音消息。仅在你按住说话时录音。";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "KKT 使用语音识别将你选择的语音消息转换为文字。";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;

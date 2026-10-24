@@ -39,6 +39,8 @@ final class AppStore {
     private let profileRepository = LocalProfileRepository()
     private let incomingLikeRepository = LocalIncomingLikeRepository()
     private let voiceMessageRepository = LocalVoiceMessageRepository()
+    private let imageMessageRepository = LocalImageMessageRepository()
+    private let callService: any RealtimeCallService = UnconfiguredRealtimeCallService()
 
     var appearanceMode: AppearanceMode {
         didSet {
@@ -151,13 +153,25 @@ final class AppStore {
                             delivery: .sent,
                             isMine: false
                         )
-                    ] + restoredVoiceMessages(for: candidate.id),
+                    ] + restoredMediaMessages(for: candidate.id),
                     unreadCount: 1,
                     isBlocked: false,
                     isMatched: true
                 )
             ]
             selectedTab = .conversations
+            if CommandLine.arguments.contains("--ui-test-chat-media") {
+                let renderer = UIGraphicsImageRenderer(size: CGSize(width: 640, height: 420))
+                let image = renderer.image { context in
+                    UIColor(red: 0.42, green: 0.45, blue: 0.36, alpha: 1).setFill()
+                    context.fill(CGRect(x: 0, y: 0, width: 640, height: 420))
+                    UIColor(red: 0.72, green: 0.15, blue: 0.12, alpha: 1).setFill()
+                    context.cgContext.fillEllipse(in: CGRect(x: 220, y: 110, width: 200, height: 200))
+                }
+                if let data = image.jpegData(compressionQuality: 0.82), let conversationID = conversations.first?.id {
+                    sendImageMessages([data], in: conversationID)
+                }
+            }
         }
         #endif
     }
@@ -574,7 +588,7 @@ final class AppStore {
                     candidateID: candidate.id,
                     name: candidate.name,
                     symbol: candidate.symbol,
-                    messages: [welcome] + restoredVoiceMessages(for: candidate.id),
+                    messages: [welcome] + restoredMediaMessages(for: candidate.id),
                     unreadCount: 1,
                     isBlocked: false,
                     isMatched: true
@@ -762,6 +776,103 @@ final class AppStore {
 
     func restoredVoiceMessages(for candidateID: UUID) -> [ChatMessage] {
         voiceMessageRepository.messages(candidateID: candidateID, ownerUserID: currentUserID)
+    }
+
+    func sendImageMessages(_ imageData: [Data], in conversationID: UUID) {
+        guard !imageData.isEmpty,
+              let index = conversations.firstIndex(where: { $0.id == conversationID }),
+              conversations[index].isMatched,
+              !conversations[index].isBlocked else {
+            toastMessage = String(localized: "Only matched users who haven't blocked each other can send photos.")
+            return
+        }
+
+        let candidateID = conversations[index].candidateID
+        let senderName = draft.nickname.isEmpty
+            ? String(localized: "Me", defaultValue: "我", comment: "Fallback current-user name")
+            : draft.nickname
+
+        for data in imageData {
+            let messageID = UUID()
+            do {
+                let attachment = try imageMessageRepository.save(
+                    data: data,
+                    messageID: messageID,
+                    candidateID: candidateID,
+                    senderName: senderName,
+                    ownerUserID: currentUserID
+                )
+                conversations[index].messages.append(
+                    ChatMessage(
+                        id: messageID,
+                        senderName: senderName,
+                        text: "",
+                        timestamp: .now,
+                        delivery: .sending,
+                        isMine: true,
+                        imageAttachment: attachment
+                    )
+                )
+                Task {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard let conversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
+                          let messageIndex = conversations[conversationIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
+                    do {
+                        try imageMessageRepository.updateDelivery(.sent, messageID: messageID, ownerUserID: currentUserID)
+                        conversations[conversationIndex].messages[messageIndex].delivery = .sent
+                    } catch {
+                        conversations[conversationIndex].messages[messageIndex].delivery = .failed
+                    }
+                }
+            } catch {
+                toastMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func retryImageMessage(_ messageID: UUID, in conversationID: UUID) {
+        guard let conversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
+              conversations[conversationIndex].isMatched,
+              !conversations[conversationIndex].isBlocked,
+              let messageIndex = conversations[conversationIndex].messages.firstIndex(where: {
+                  $0.id == messageID && $0.imageAttachment != nil
+              }) else { return }
+        conversations[conversationIndex].messages[messageIndex].delivery = .sending
+        do {
+            try imageMessageRepository.updateDelivery(.sent, messageID: messageID, ownerUserID: currentUserID)
+            conversations[conversationIndex].messages[messageIndex].delivery = .sent
+        } catch {
+            conversations[conversationIndex].messages[messageIndex].delivery = .failed
+        }
+    }
+
+    func imageURL(for attachment: ImageMessageAttachment) -> URL? {
+        imageMessageRepository.imageURL(for: attachment, ownerUserID: currentUserID)
+    }
+
+    func restoredImageMessages(for candidateID: UUID) -> [ChatMessage] {
+        imageMessageRepository.messages(candidateID: candidateID, ownerUserID: currentUserID)
+    }
+
+    func restoredMediaMessages(for candidateID: UUID) -> [ChatMessage] {
+        (restoredVoiceMessages(for: candidateID) + restoredImageMessages(for: candidateID))
+            .sorted { $0.timestamp < $1.timestamp }
+    }
+
+    func startCall(_ kind: CallKind, in conversationID: UUID) async -> CallConnectionState {
+        guard let conversation = conversation(for: conversationID),
+              conversation.isMatched,
+              !conversation.isBlocked,
+              !blockedCandidateIDs.contains(conversation.candidateID),
+              !blockedByCandidateIDs.contains(conversation.candidateID) else {
+            return .failed
+        }
+        return await callService.startCall(
+            kind: kind,
+            conversationID: conversationID,
+            participantID: conversation.candidateID,
+            authenticatedUserID: currentUserID
+        )
     }
 
     func block(_ conversationID: UUID) {

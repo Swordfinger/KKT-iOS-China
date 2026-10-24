@@ -44,13 +44,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "KKT 使用相机拍摄你的头像。照片仅在你确认后保存到个人资料。"
+            "value" : "Allow KKT to use the camera when you choose to take an avatar or a photo to share in chat."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "KKT 使用相机拍摄你的头像。照片仅在你确认后保存到个人资料。"
+            "state" : "needs_review",
+            "value" : "允许 KKT 在你主动选择拍摄头像或聊天分享照片时使用相机。"
           }
         }
       }
