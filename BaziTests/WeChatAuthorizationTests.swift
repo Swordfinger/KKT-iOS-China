@@ -44,7 +44,7 @@ struct WeChatAuthorizationTests {
         #expect(driver.requestCount == 1)
     }
 
-    @Test("拒绝或空 code 不会作为成功登录", arguments: [-4, 0])
+    @Test("拒绝或空 code 不会作为成功登录", arguments: [Int32(-4), Int32(0)])
     func refusedAuthorization(errorCode: Int32) async throws {
         let driver = Driver()
         let authorizer = NativeWeChatAuthorizer(configuration: configuration, driver: driver)

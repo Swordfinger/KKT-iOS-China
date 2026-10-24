@@ -241,6 +241,7 @@ struct CloudBaseLoginTests {
               expiresAt: Date().addingTimeInterval(expired ? -1 : 600), resendAfter: .distantPast)
     }
 
+    @MainActor
     private struct Fixture {
         let environment = "login-tests-\(UUID().uuidString.lowercased())"
         let suite = "CloudBaseLoginTests.\(UUID().uuidString)"

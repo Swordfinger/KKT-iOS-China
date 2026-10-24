@@ -39,8 +39,11 @@ struct WeChatConfiguration {
     }
 
     static var bundled: Self {
-        Self(appID: Bundle.main.object(forInfoDictionaryKey: "WECHAT_APP_ID") as? String ?? "",
-             universalLink: (Bundle.main.object(forInfoDictionaryKey: "WECHAT_UNIVERSAL_LINK") as? String).flatMap(URL.init(string:)))
+        let appID = Bundle.main.object(forInfoDictionaryKey: "WECHAT_APP_ID") as? String ?? ""
+        let urlTypes = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
+        let schemes = urlTypes.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+        return Self(appID: schemes.contains(appID) ? appID : "",
+                    universalLink: (Bundle.main.object(forInfoDictionaryKey: "WECHAT_UNIVERSAL_LINK") as? String).flatMap(URL.init(string:)))
     }
 }
 
@@ -55,7 +58,7 @@ protocol WeChatSDKDriving {
 @MainActor
 private struct OfficialWeChatSDKDriver: WeChatSDKDriving {
     var isInstalled: Bool { WXApi.isWXAppInstalled() }
-    var isSupported: Bool { WXApi.isWXAppSupportApi() }
+    var isSupported: Bool { WXApi.isWXAppSupport() }
     func register(appID: String, universalLink: String) -> Bool {
         WXApi.registerApp(appID, universalLink: universalLink)
     }
@@ -80,9 +83,9 @@ final class NativeWeChatAuthorizer: NSObject, WeChatAuthorizing, WXApiDelegate {
     private var pending: (state: String, continuation: CheckedContinuation<String, Error>)?
     private var timeoutTask: Task<Void, Never>?
 
-    init(configuration: WeChatConfiguration = .bundled, driver: (any WeChatSDKDriving)? = nil,
+    init(configuration: WeChatConfiguration? = nil, driver: (any WeChatSDKDriving)? = nil,
          timeout: Duration = .seconds(180)) {
-        self.configuration = configuration
+        self.configuration = configuration ?? .bundled
         self.driver = driver ?? OfficialWeChatSDKDriver()
         self.timeout = timeout
         super.init()

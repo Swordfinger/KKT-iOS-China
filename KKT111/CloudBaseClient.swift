@@ -202,7 +202,7 @@ final class CloudBaseClient {
                                   body: JSONEncoder().encode(["phone_number": phone, "target": "USER"]),
                                   captchaToken: captchaToken)
         try checkRevision(revision)
-        let response = try JSONDecoder().decode(PhoneChallengeResponse.self, from: data)
+        let response = try decode(PhoneChallengeResponse.self, from: data)
         guard !response.verificationID.isEmpty, response.expiresIn > 0 else { throw CloudBaseError.invalidResponse }
         return CloudBasePhoneChallenge(phoneNumber: phone, verificationID: response.verificationID,
                                        expiresAt: Date().addingTimeInterval(TimeInterval(response.expiresIn)),
@@ -220,7 +220,7 @@ final class CloudBaseClient {
         let verification = try await send(method: "POST", path: "/auth/v1/verification/verify",
             body: JSONEncoder().encode(["verification_id": phoneChallenge.verificationID, "verification_code": code]), captchaToken: captchaToken)
         try checkRevision(revision)
-        let verified = try JSONDecoder().decode(VerificationTokenResponse.self, from: verification)
+        let verified = try decode(VerificationTokenResponse.self, from: verification)
         guard !verified.verificationToken.isEmpty, verified.expiresIn > 0 else { throw CloudBaseError.invalidResponse }
         let data = try await send(method: "POST", path: "/auth/v1/signin",
             body: JSONEncoder().encode(["verification_token": verified.verificationToken]), captchaToken: captchaToken)
@@ -240,7 +240,7 @@ final class CloudBaseClient {
         let providerData = try await send(method: "POST", path: "/auth/v1/provider/token",
             body: JSONEncoder().encode(["provider_id": "wx_open", "provider_code": weChatCode]))
         try checkRevision(revision)
-        let provider = try JSONDecoder().decode(ProviderTokenResponse.self, from: providerData)
+        let provider = try decode(ProviderTokenResponse.self, from: providerData)
         guard !provider.providerToken.isEmpty, provider.expiresIn > 0 else { throw CloudBaseError.invalidResponse }
         let data = try await send(method: "POST", path: "/auth/v1/signin/with/provider",
             body: JSONEncoder().encode(ProviderSignInBody(providerToken: provider.providerToken)))
@@ -256,7 +256,7 @@ final class CloudBaseClient {
         let revision = sessionRevision
         let data = try await send(method: "POST", path: "/auth/v1/captcha/data", body: Data("{}".utf8))
         try checkRevision(revision)
-        let response = try JSONDecoder().decode(CaptchaResponse.self, from: data)
+        let response = try decode(CaptchaResponse.self, from: data)
         guard response.type == "image", !response.token.isEmpty, response.expiresIn > 0,
               let comma = response.data.firstIndex(of: ","),
               response.data[..<comma].hasPrefix("data:image/"), response.data[..<comma].hasSuffix(";base64"),
@@ -272,7 +272,7 @@ final class CloudBaseClient {
         let data = try await send(method: "POST", path: "/auth/v1/captcha/data/verify",
             body: JSONEncoder().encode(["token": captcha.token, "key": answer.trimmingCharacters(in: .whitespacesAndNewlines)]))
         try checkRevision(revision)
-        let response = try JSONDecoder().decode(CaptchaTokenResponse.self, from: data)
+        let response = try decode(CaptchaTokenResponse.self, from: data)
         guard !response.captchaToken.isEmpty, response.expiresIn > 0 else { throw CloudBaseError.invalidResponse }
         return response.captchaToken
     }
@@ -478,6 +478,11 @@ final class CloudBaseClient {
             throw CloudBaseError.remote(status: http.statusCode, code: envelope?.error)
         }
         return data
+    }
+
+    private func decode<Response: Decodable>(_ type: Response.Type, from data: Data) throws -> Response {
+        guard let value = try? JSONDecoder().decode(type, from: data) else { throw CloudBaseError.invalidResponse }
+        return value
     }
 
     private func decodeSession(_ data: Data) throws -> CloudBaseSession {
