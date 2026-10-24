@@ -603,5 +603,49 @@ struct MatchCardDataTests {
         })
         #expect(store.visibleCandidates.contains { $0.id == target.id })
     }
+
+    @Test("聊天图片按账户隔离并保留发送状态")
+    func chatImageStorageIsAccountScoped() throws {
+        let suiteName = "chat-image-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let repository = LocalImageMessageRepository(defaults: defaults)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 12))
+        let image = renderer.image { context in
+            UIColor.systemRed.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 20, height: 12))
+        }
+        let data = try #require(image.jpegData(compressionQuality: 0.8))
+        let messageID = UUID()
+        let candidateID = UUID()
+
+        let attachment = try repository.save(
+            data: data,
+            messageID: messageID,
+            candidateID: candidateID,
+            senderName: "Tester",
+            ownerUserID: suiteName
+        )
+        #expect(repository.imageURL(for: attachment, ownerUserID: suiteName) != nil)
+        #expect(repository.imageURL(for: attachment, ownerUserID: "other-account") == nil)
+        try repository.updateDelivery(.sent, messageID: messageID, ownerUserID: suiteName)
+        let restored = repository.messages(candidateID: candidateID, ownerUserID: suiteName)
+        #expect(restored.count == 1)
+        #expect(restored.first?.delivery == .sent)
+        #expect(restored.first?.imageAttachment == attachment)
+    }
+
+    @Test("未配置的实时通话服务不会伪造连接")
+    func unconfiguredCallServiceReturnsUnavailable() async {
+        let service = UnconfiguredRealtimeCallService()
+        let state = await service.startCall(
+            kind: .video,
+            conversationID: UUID(),
+            participantID: UUID(),
+            authenticatedUserID: "test-user"
+        )
+        #expect(service.isConfigured == false)
+        #expect(state == .unavailable)
+    }
 }
 

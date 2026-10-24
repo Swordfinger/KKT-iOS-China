@@ -21,6 +21,7 @@ final class AppStore {
     var toastMessage: String?
     var isLoading = false
     var networkError: String?
+    var loginRequiresCaptcha = false
     var privacySummaryOnly = true
     #if DEBUG
     var demoMode = true
@@ -45,11 +46,18 @@ final class AppStore {
     @ObservationIgnored private let cloudClient: CloudBaseClient
     @ObservationIgnored private(set) var accountRevision = UUID()
     @ObservationIgnored private var attemptedSessionRestore = false
+    @ObservationIgnored private let weChatAuthorizer: any WeChatAuthorizing
+    @ObservationIgnored private var authenticationTask: Task<Void, Never>?
 
     var isCloudAccount: Bool { authenticatedProvider == .cloudBase }
     var authenticationLabel: String {
         switch authenticatedProvider {
-        case .cloudBase: String(localized: "Username and Password")
+        case .cloudBase:
+            switch cloudClient.currentSession?.signInMethod ?? .username {
+            case .username: String(localized: "Username and Password")
+            case .phone: String(localized: "Phone Number")
+            case .weChat: String(localized: "WeChat")
+            }
         case .apple: "Apple"
         case .weChat: String(localized: "WeChat")
         case .development: String(localized: "Demo Account")
@@ -63,6 +71,8 @@ final class AppStore {
     @ObservationIgnored private let incomingLikeRepository: LocalIncomingLikeRepository
     @ObservationIgnored private let voiceMessageRepository: LocalVoiceMessageRepository
     @ObservationIgnored private var isRestoringLocalAccount = false
+    private let imageMessageRepository = LocalImageMessageRepository()
+    private let callService: any RealtimeCallService = UnconfiguredRealtimeCallService()
 
     var appearanceMode: AppearanceMode {
         didSet {
@@ -106,7 +116,8 @@ final class AppStore {
         defaults: UserDefaults = .standard,
         localAccountRepository: LocalAccountRepository? = nil,
         profileRepository: LocalProfileRepository? = nil,
-        voiceMessageRepository: LocalVoiceMessageRepository? = nil
+        voiceMessageRepository: LocalVoiceMessageRepository? = nil,
+        weChatAuthorizer: (any WeChatAuthorizing)? = nil
     ) {
         self.defaults = defaults
         self.localAccountRepository = localAccountRepository ?? LocalAccountRepository()
@@ -114,6 +125,7 @@ final class AppStore {
         self.voiceMessageRepository = voiceMessageRepository ?? LocalVoiceMessageRepository()
         self.incomingLikeRepository = LocalIncomingLikeRepository(defaults: defaults)
         self.cloudClient = cloudClient ?? CloudBaseClient()
+        self.weChatAuthorizer = weChatAuthorizer ?? NativeWeChatAuthorizer.shared
         self.authenticationService = authenticationService ?? WeChatAuthenticationService(configuration: FeatureConfiguration.weChat)
         self.aiInsightService = aiInsightService ?? DisabledAIInsightService()
         appearanceMode = AppearanceMode(rawValue: defaults.string(forKey: "appearanceMode") ?? "") ?? .day
@@ -167,13 +179,25 @@ final class AppStore {
                             delivery: .sent,
                             isMine: false
                         )
-                    ] + restoredVoiceMessages(for: candidate.id),
+                    ] + restoredMediaMessages(for: candidate.id),
                     unreadCount: 1,
                     isBlocked: false,
                     isMatched: true
                 )
             ]
             selectedTab = .conversations
+            if CommandLine.arguments.contains("--ui-test-chat-media") {
+                let renderer = UIGraphicsImageRenderer(size: CGSize(width: 640, height: 420))
+                let image = renderer.image { context in
+                    UIColor(red: 0.42, green: 0.45, blue: 0.36, alpha: 1).setFill()
+                    context.fill(CGRect(x: 0, y: 0, width: 640, height: 420))
+                    UIColor(red: 0.72, green: 0.15, blue: 0.12, alpha: 1).setFill()
+                    context.cgContext.fillEllipse(in: CGRect(x: 220, y: 110, width: 200, height: 200))
+                }
+                if let data = image.jpegData(compressionQuality: 0.82), let conversationID = conversations.first?.id {
+                    sendImageMessages([data], in: conversationID)
+                }
+            }
         }
         #endif
     }
@@ -389,7 +413,33 @@ final class AppStore {
         #endif
     }
 
-    func signInWithAccount(username: String, password: String) async -> Bool {
+    func signInWithAccount(username: String, password: String, captchaToken: String? = nil) async -> Bool {
+        await authenticateWithCloud { client in
+            try await client.signIn(username: username, password: password, captchaToken: captchaToken)
+        }
+    }
+
+    func requestPhoneCode(phoneNumber: String, captchaToken: String? = nil) async throws -> CloudBasePhoneChallenge {
+        guard !isLoading, !isSignedIn else { throw CloudBaseError.sessionChanged }
+        let revision = accountRevision
+        let challenge = try await cloudClient.requestPhoneCode(phoneNumber: phoneNumber, captchaToken: captchaToken)
+        guard accountRevision == revision else { throw CloudBaseError.sessionChanged }
+        return challenge
+    }
+
+    func signInWithPhone(challenge: CloudBasePhoneChallenge, code: String, captchaToken: String? = nil) async -> Bool {
+        await authenticateWithCloud { client in
+            try await client.signIn(phoneChallenge: challenge, code: code, captchaToken: captchaToken)
+        }
+    }
+
+    func requestLoginCaptcha() async throws -> CloudBaseCaptcha { try await cloudClient.requestCaptcha() }
+
+    func verifyLoginCaptcha(_ captcha: CloudBaseCaptcha, answer: String) async throws -> String {
+        try await cloudClient.verifyCaptcha(captcha, answer: answer)
+    }
+
+    private func authenticateWithCloud(_ operation: (CloudBaseClient) async throws -> CloudBaseSession) async -> Bool {
         guard !isLoading else { return false }
         accountRevision = UUID()
         let revision = accountRevision
@@ -399,14 +449,17 @@ final class AppStore {
         currentUserID = "signed-out"
         isLoading = true
         networkError = nil
+        loginRequiresCaptcha = false
         defer { if accountRevision == revision { isLoading = false } }
         do {
-            let session = try await cloudClient.signIn(username: username, password: password)
+            let session = try await operation(cloudClient)
             guard accountRevision == revision else { return false }
             try await presentCloudAccount(userID: session.userID, revision: revision)
             return accountRevision == revision && isSignedIn
         } catch {
             guard accountRevision == revision else { return false }
+            if error is CancellationError { return false }
+            loginRequiresCaptcha = (error as? CloudBaseError)?.requiresCaptcha == true
             handleCloudFailure(error, message: error.localizedDescription)
             return false
         }
@@ -531,6 +584,8 @@ final class AppStore {
     }
 
     func signOut() {
+        authenticationTask?.cancel()
+        weChatAuthorizer.cancel()
         persistLocalAccount()
         defaults.set(false, forKey: LocalAccountStorage.demoSessionActive)
         accountRevision = UUID()
@@ -545,11 +600,13 @@ final class AppStore {
     }
 
     func signInWithWeChat() {
-        isLoading = true
-        Task {
-            let outcome = await authenticationService.signInWithWeChat()
-            isLoading = false
-            handleAuthentication(outcome)
+        guard !isLoading else { return }
+        authenticationTask = Task {
+            _ = await authenticateWithCloud { client in
+                let code = try await weChatAuthorizer.authorize()
+                try Task.checkCancellation()
+                return try await client.signIn(weChatCode: code)
+            }
         }
     }
 
@@ -779,7 +836,7 @@ final class AppStore {
                     candidateID: candidate.id,
                     name: candidate.name,
                     symbol: candidate.symbol,
-                    messages: [welcome] + restoredVoiceMessages(for: candidate.id),
+                    messages: [welcome] + restoredMediaMessages(for: candidate.id),
                     unreadCount: 1,
                     isBlocked: false,
                     isMatched: true
@@ -979,6 +1036,103 @@ final class AppStore {
 
     func restoredVoiceMessages(for candidateID: UUID) -> [ChatMessage] {
         voiceMessageRepository.messages(candidateID: candidateID, ownerUserID: currentUserID)
+    }
+
+    func sendImageMessages(_ imageData: [Data], in conversationID: UUID) {
+        guard !imageData.isEmpty,
+              let index = conversations.firstIndex(where: { $0.id == conversationID }),
+              conversations[index].isMatched,
+              !conversations[index].isBlocked else {
+            toastMessage = String(localized: "Only matched users who haven't blocked each other can send photos.")
+            return
+        }
+
+        let candidateID = conversations[index].candidateID
+        let senderName = draft.nickname.isEmpty
+            ? String(localized: "Me", defaultValue: "我", comment: "Fallback current-user name")
+            : draft.nickname
+
+        for data in imageData {
+            let messageID = UUID()
+            do {
+                let attachment = try imageMessageRepository.save(
+                    data: data,
+                    messageID: messageID,
+                    candidateID: candidateID,
+                    senderName: senderName,
+                    ownerUserID: currentUserID
+                )
+                conversations[index].messages.append(
+                    ChatMessage(
+                        id: messageID,
+                        senderName: senderName,
+                        text: "",
+                        timestamp: .now,
+                        delivery: .sending,
+                        isMine: true,
+                        imageAttachment: attachment
+                    )
+                )
+                Task {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard let conversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
+                          let messageIndex = conversations[conversationIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
+                    do {
+                        try imageMessageRepository.updateDelivery(.sent, messageID: messageID, ownerUserID: currentUserID)
+                        conversations[conversationIndex].messages[messageIndex].delivery = .sent
+                    } catch {
+                        conversations[conversationIndex].messages[messageIndex].delivery = .failed
+                    }
+                }
+            } catch {
+                toastMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func retryImageMessage(_ messageID: UUID, in conversationID: UUID) {
+        guard let conversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
+              conversations[conversationIndex].isMatched,
+              !conversations[conversationIndex].isBlocked,
+              let messageIndex = conversations[conversationIndex].messages.firstIndex(where: {
+                  $0.id == messageID && $0.imageAttachment != nil
+              }) else { return }
+        conversations[conversationIndex].messages[messageIndex].delivery = .sending
+        do {
+            try imageMessageRepository.updateDelivery(.sent, messageID: messageID, ownerUserID: currentUserID)
+            conversations[conversationIndex].messages[messageIndex].delivery = .sent
+        } catch {
+            conversations[conversationIndex].messages[messageIndex].delivery = .failed
+        }
+    }
+
+    func imageURL(for attachment: ImageMessageAttachment) -> URL? {
+        imageMessageRepository.imageURL(for: attachment, ownerUserID: currentUserID)
+    }
+
+    func restoredImageMessages(for candidateID: UUID) -> [ChatMessage] {
+        imageMessageRepository.messages(candidateID: candidateID, ownerUserID: currentUserID)
+    }
+
+    func restoredMediaMessages(for candidateID: UUID) -> [ChatMessage] {
+        (restoredVoiceMessages(for: candidateID) + restoredImageMessages(for: candidateID))
+            .sorted { $0.timestamp < $1.timestamp }
+    }
+
+    func startCall(_ kind: CallKind, in conversationID: UUID) async -> CallConnectionState {
+        guard let conversation = conversation(for: conversationID),
+              conversation.isMatched,
+              !conversation.isBlocked,
+              !blockedCandidateIDs.contains(conversation.candidateID),
+              !blockedByCandidateIDs.contains(conversation.candidateID) else {
+            return .failed
+        }
+        return await callService.startCall(
+            kind: kind,
+            conversationID: conversationID,
+            participantID: conversation.candidateID,
+            authenticatedUserID: currentUserID
+        )
     }
 
     func block(_ conversationID: UUID) {

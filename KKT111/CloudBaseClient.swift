@@ -1,11 +1,16 @@
 import Foundation
 import Security
 
+enum CloudBaseSignInMethod: String, Codable, Sendable {
+    case username, phone, weChat
+}
+
 struct CloudBaseSession: Codable, Equatable, Sendable {
     let userID: String
     let accessToken: String
     let refreshToken: String
     let expiresAt: Date
+    var signInMethod: CloudBaseSignInMethod? = nil
 
     fileprivate var isValid: Bool {
         !userID.isEmpty && !accessToken.isEmpty && !refreshToken.isEmpty
@@ -21,6 +26,9 @@ enum CloudBaseError: LocalizedError, Equatable, Sendable {
     case sessionExpired
     case sessionChanged
     case credentialStorage
+    case invalidPhoneNumber
+    case invalidVerificationCode
+    case verificationExpired
     case remote(status: Int, code: String?)
 
     var errorDescription: String? {
@@ -32,10 +40,20 @@ enum CloudBaseError: LocalizedError, Equatable, Sendable {
         case .sessionExpired: "登录已过期，请重新登录。"
         case .sessionChanged: "当前账号已变更，请重新操作。"
         case .credentialStorage: "无法安全保存登录状态，请重试。"
+        case .invalidPhoneNumber: "请输入有效的中国大陆手机号（+86）。"
+        case .invalidVerificationCode: "请输入六位短信验证码。"
+        case .verificationExpired: "验证码已过期，请重新获取。"
         case let .remote(status, code):
             switch code {
             case "invalid_username_or_password": "用户名或密码不正确。"
-            case "captcha_required": "登录尝试过于频繁，请稍后再试。"
+            case "captcha_required": "请先完成图片验证码验证。"
+            case "invalid_captcha", "captcha_expired", "captcha_used": "图片验证码无效或已过期，请刷新后重试。"
+            case "invalid_verification_code": "短信验证码不正确，请重新输入。"
+            case "verification_expired", "verification_code_expired": "短信验证码已过期，请重新获取。"
+            case "invalid_phone_number": "请输入有效的中国大陆手机号（+86）。"
+            case "user_not_found", "not_found": "尚未找到这个登录方式对应的账号，请先在云端开通或绑定账号。"
+            case "rate_limit_exceeded": "发送过于频繁，请稍后再试。"
+            case "provider_not_found", "provider_not_enabled": "这个登录方式尚未在云端启用。"
             case "invalid_status": "账号暂时不可登录，请稍后重试。"
             case "password_not_set": "账号尚未设置密码，请在云端完成设置。"
             case "invalid_grant": "登录已过期，请重新登录。"
@@ -49,6 +67,11 @@ enum CloudBaseError: LocalizedError, Equatable, Sendable {
                 }
             }
         }
+    }
+
+    var requiresCaptcha: Bool {
+        if case .remote(_, let code) = self { return code == "captcha_required" }
+        return false
     }
 
     fileprivate var invalidatesSession: Bool {
@@ -152,16 +175,17 @@ final class CloudBaseClient {
         }
     }
 
-    func signIn(username: String, password: String) async throws -> CloudBaseSession {
+    func signIn(username: String, password: String, captchaToken: String? = nil) async throws -> CloudBaseSession {
         let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !username.isEmpty, !password.isEmpty else { throw CloudBaseError.invalidCredentials }
         clearLocalSession()
         let revision = sessionRevision
         let body = try JSONEncoder().encode(SignInBody(username: username, password: password))
         do {
-            let data = try await send(method: "POST", path: "/auth/v1/signin", body: body)
+            let data = try await send(method: "POST", path: "/auth/v1/signin", body: body, captchaToken: captchaToken)
             try checkRevision(revision)
-            let session = try decodeSession(data)
+            var session = try decodeSession(data)
+            session.signInMethod = .username
             try persist(session)
             currentSession = session
             return session
@@ -169,6 +193,88 @@ final class CloudBaseClient {
             try checkRevision(revision)
             throw error
         }
+    }
+
+    func requestPhoneCode(phoneNumber: String, captchaToken: String? = nil) async throws -> CloudBasePhoneChallenge {
+        let phone = try CloudBasePhoneNumber.normalize(phoneNumber)
+        let revision = sessionRevision
+        let data = try await send(method: "POST", path: "/auth/v1/verification",
+                                  body: JSONEncoder().encode(["phone_number": phone, "target": "USER"]),
+                                  captchaToken: captchaToken)
+        try checkRevision(revision)
+        let response = try JSONDecoder().decode(PhoneChallengeResponse.self, from: data)
+        guard !response.verificationID.isEmpty, response.expiresIn > 0 else { throw CloudBaseError.invalidResponse }
+        return CloudBasePhoneChallenge(phoneNumber: phone, verificationID: response.verificationID,
+                                       expiresAt: Date().addingTimeInterval(TimeInterval(response.expiresIn)),
+                                       resendAfter: Date().addingTimeInterval(60))
+    }
+
+    func signIn(phoneChallenge: CloudBasePhoneChallenge, code: String, captchaToken: String? = nil) async throws -> CloudBaseSession {
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard code.count == 6, code.utf8.allSatisfy({ (48...57).contains($0) }) else {
+            throw CloudBaseError.invalidVerificationCode
+        }
+        guard phoneChallenge.expiresAt > Date() else { throw CloudBaseError.verificationExpired }
+        clearLocalSession()
+        let revision = sessionRevision
+        let verification = try await send(method: "POST", path: "/auth/v1/verification/verify",
+            body: JSONEncoder().encode(["verification_id": phoneChallenge.verificationID, "verification_code": code]), captchaToken: captchaToken)
+        try checkRevision(revision)
+        let verified = try JSONDecoder().decode(VerificationTokenResponse.self, from: verification)
+        guard !verified.verificationToken.isEmpty, verified.expiresIn > 0 else { throw CloudBaseError.invalidResponse }
+        let data = try await send(method: "POST", path: "/auth/v1/signin",
+            body: JSONEncoder().encode(["verification_token": verified.verificationToken]), captchaToken: captchaToken)
+        try checkRevision(revision)
+        var session = try decodeSession(data)
+        session.signInMethod = .phone
+        try persist(session)
+        currentSession = session
+        return session
+    }
+
+    /// Only a short-lived code is sent here. CloudBase holds the WeChat AppSecret.
+    func signIn(weChatCode: String) async throws -> CloudBaseSession {
+        guard !weChatCode.isEmpty else { throw CloudBaseError.invalidResponse }
+        clearLocalSession()
+        let revision = sessionRevision
+        let providerData = try await send(method: "POST", path: "/auth/v1/provider/token",
+            body: JSONEncoder().encode(["provider_id": "wx_open", "provider_code": weChatCode]))
+        try checkRevision(revision)
+        let provider = try JSONDecoder().decode(ProviderTokenResponse.self, from: providerData)
+        guard !provider.providerToken.isEmpty, provider.expiresIn > 0 else { throw CloudBaseError.invalidResponse }
+        let data = try await send(method: "POST", path: "/auth/v1/signin/with/provider",
+            body: JSONEncoder().encode(ProviderSignInBody(providerToken: provider.providerToken)))
+        try checkRevision(revision)
+        var session = try decodeSession(data)
+        session.signInMethod = .weChat
+        try persist(session)
+        currentSession = session
+        return session
+    }
+
+    func requestCaptcha() async throws -> CloudBaseCaptcha {
+        let revision = sessionRevision
+        let data = try await send(method: "POST", path: "/auth/v1/captcha/data", body: Data("{}".utf8))
+        try checkRevision(revision)
+        let response = try JSONDecoder().decode(CaptchaResponse.self, from: data)
+        guard response.type == "image", !response.token.isEmpty, response.expiresIn > 0,
+              let comma = response.data.firstIndex(of: ","),
+              response.data[..<comma].hasPrefix("data:image/"), response.data[..<comma].hasSuffix(";base64"),
+              let imageData = Data(base64Encoded: String(response.data[response.data.index(after: comma)...])),
+              !imageData.isEmpty, imageData.count <= 2_000_000 else { throw CloudBaseError.invalidResponse }
+        return CloudBaseCaptcha(token: response.token, imageData: imageData,
+                                expiresAt: Date().addingTimeInterval(TimeInterval(response.expiresIn)))
+    }
+
+    func verifyCaptcha(_ captcha: CloudBaseCaptcha, answer: String) async throws -> String {
+        guard captcha.expiresAt > Date() else { throw CloudBaseError.verificationExpired }
+        let revision = sessionRevision
+        let data = try await send(method: "POST", path: "/auth/v1/captcha/data/verify",
+            body: JSONEncoder().encode(["token": captcha.token, "key": answer.trimmingCharacters(in: .whitespacesAndNewlines)]))
+        try checkRevision(revision)
+        let response = try JSONDecoder().decode(CaptchaTokenResponse.self, from: data)
+        guard !response.captchaToken.isEmpty, response.expiresIn > 0 else { throw CloudBaseError.invalidResponse }
+        return response.captchaToken
     }
 
     /// A transient restore error keeps Keychain data available for the next retry.
@@ -290,7 +396,8 @@ final class CloudBaseClient {
         let body = try JSONEncoder().encode(RefreshBody(refreshToken: previous.refreshToken))
         let data = try await send(method: "POST", path: "/auth/v1/token", body: body)
         try checkRevision(revision)
-        let replacement = try decodeSession(data)
+        var replacement = try decodeSession(data)
+        replacement.signInMethod = previous.signInMethod
         guard replacement.userID == previous.userID else { throw CloudBaseError.invalidResponse }
         try persist(replacement)
         currentSession = replacement
@@ -319,6 +426,7 @@ final class CloudBaseClient {
 
     private func checkRevision(_ revision: UUID) throws {
         guard sessionRevision == revision else { throw CloudBaseError.sessionChanged }
+        try Task.checkCancellation()
     }
 
     private func checkOwner(_ userID: String, revision: UUID) throws {
@@ -332,7 +440,8 @@ final class CloudBaseClient {
         query: [URLQueryItem] = [],
         body: Data? = nil,
         accessToken: String? = nil,
-        prefer: String? = nil
+        prefer: String? = nil,
+        captchaToken: String? = nil
     ) async throws -> Data {
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
         guard !environmentID.isEmpty,
@@ -352,6 +461,7 @@ final class CloudBaseClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(deviceID, forHTTPHeaderField: "x-device-id")
+        if let captchaToken { request.setValue(captchaToken, forHTTPHeaderField: "x-captcha-token") }
         if let accessToken { request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization") }
         if let prefer, path.hasPrefix("/v1/rdb/rest/") {
             request.setValue(prefer, forHTTPHeaderField: "Prefer")
@@ -399,6 +509,42 @@ final class CloudBaseClient {
     private struct SignInBody: Encodable, Sendable {
         let username: String
         let password: String
+    }
+
+    private struct PhoneChallengeResponse: Decodable {
+        let verificationID: String
+        let expiresIn: Int
+        enum CodingKeys: String, CodingKey { case verificationID = "verification_id", expiresIn = "expires_in" }
+    }
+    private struct VerificationTokenResponse: Decodable {
+        let verificationToken: String
+        let expiresIn: Int
+        enum CodingKeys: String, CodingKey { case verificationToken = "verification_token", expiresIn = "expires_in" }
+    }
+    private struct ProviderTokenResponse: Decodable {
+        let providerToken: String
+        let expiresIn: Int
+        enum CodingKeys: String, CodingKey { case providerToken = "provider_token", expiresIn = "expires_in" }
+    }
+    private struct ProviderSignInBody: Encodable {
+        let providerToken: String
+        let forceDisableSignUp = false
+        let syncProfile = false
+        enum CodingKeys: String, CodingKey {
+            case providerToken = "provider_token", forceDisableSignUp = "force_disable_sign_up", syncProfile = "sync_profile"
+        }
+    }
+    private struct CaptchaResponse: Decodable {
+        let data: String
+        let type: String
+        let token: String
+        let expiresIn: Int
+        enum CodingKeys: String, CodingKey { case data, type, token; case expiresIn = "expires_in" }
+    }
+    private struct CaptchaTokenResponse: Decodable {
+        let captchaToken: String
+        let expiresIn: Int
+        enum CodingKeys: String, CodingKey { case captchaToken = "captcha_token", expiresIn = "expires_in" }
     }
 
     private struct RefreshBody: Encodable, Sendable {

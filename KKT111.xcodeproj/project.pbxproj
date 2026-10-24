@@ -6,6 +6,10 @@
 	objectVersion = 90;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		CB0000000000000000000001 /* WeChatSDK in Frameworks */ = {isa = PBXBuildFile; productRef = CB0000000000000000000002 /* WeChatSDK */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		F2B7201D3079F6340020B418 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -17,6 +21,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		CB0000000000000000000004 /* Login.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Configuration/Login.xcconfig; sourceTree = "<group>"; };
 		000000000000000000000120 /* KKT111.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KKT111.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F2B7200E3079F47B0020B418 /* MyAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MyAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F2B720193079F6340020B418 /* BaziTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BaziTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -44,6 +49,7 @@
 		000000000000000130000000 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				CB0000000000000000000001 /* WeChatSDK in Frameworks */,
 			);
 		};
 		F2B7200B3079F47B0020B418 /* Frameworks */ = {
@@ -63,6 +69,7 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000010 /* KKT111 */,
+				CB0000000000000000000004 /* Login.xcconfig */,
 				F2B7200F3079F47B0020B418 /* MyAppTests */,
 				F2B7201A3079F6340020B418 /* BaziTests */,
 				000000000000000000000020 /* Products */,
@@ -96,6 +103,7 @@
 				000000000000000000000010 /* KKT111 */,
 			);
 			name = KKT111;
+			packageProductDependencies = (CB0000000000000000000002 /* WeChatSDK */,);
 			productName = MyApp;
 			productReference = 000000000000000000000120 /* KKT111.app */;
 			productType = "com.apple.product-type.application";
@@ -174,6 +182,7 @@
 			);
 			mainGroup = 000000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (CB0000000000000000000003 /* XCLocalSwiftPackageReference "Packages/WeChatSDK" */,);
 			preferredProjectObjectVersion = 90;
 			productRefGroup = 000000000000000000000020 /* Products */;
 			projectDirPath = "";
@@ -370,6 +379,7 @@
 		};
 		000000000000000111000000 /* Debug configuration for PBXNativeTarget "KKT111" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = CB0000000000000000000004 /* Login.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
@@ -380,9 +390,11 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Configuration/AppInfo.plist;
+				OTHER_LDFLAGS = "$(inherited) -ObjC";
 				INFOPLIST_KEY_CFBundleDisplayName = KKT;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
-				INFOPLIST_KEY_NSCameraUsageDescription = "KKT 使用相机拍摄你的头像。照片仅在你确认后保存到个人资料。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Allow KKT to use the camera when you choose to take an avatar or a photo to share in chat.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "KKT 使用麦克风录制并发送语音消息。仅在你按住说话时录音。";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "KKT 使用语音识别将你选择的语音消息转换为文字。";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -416,6 +428,7 @@
 		};
 		000000000000000112000000 /* Release configuration for PBXNativeTarget "KKT111" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = CB0000000000000000000004 /* Login.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
@@ -426,9 +439,11 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Configuration/AppInfo.plist;
+				OTHER_LDFLAGS = "$(inherited) -ObjC";
 				INFOPLIST_KEY_CFBundleDisplayName = KKT;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
-				INFOPLIST_KEY_NSCameraUsageDescription = "KKT 使用相机拍摄你的头像。照片仅在你确认后保存到个人资料。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Allow KKT to use the camera when you choose to take an avatar or a photo to share in chat.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "KKT 使用麦克风录制并发送语音消息。仅在你按住说话时录音。";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "KKT 使用语音识别将你选择的语音消息转换为文字。";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -547,6 +562,20 @@
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		CB0000000000000000000003 /* XCLocalSwiftPackageReference "Packages/WeChatSDK" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/WeChatSDK;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		CB0000000000000000000002 /* WeChatSDK */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = WeChatSDK;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin XCConfigurationList section */
 		000000000000000010000000 /* Build configuration list for PBXProject "KKT111" */ = {

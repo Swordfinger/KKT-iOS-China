@@ -1,6 +1,8 @@
 import AuthenticationServices
+import PhotosUI
 import SwiftUI
 import Translation
+import UIKit
 
 struct ContentView: View {
     @State private var store = AppStore()
@@ -65,8 +67,7 @@ private struct WelcomeView: View {
     @State private var threadProgress: CGFloat = 0
     @State private var contentVisible = false
     @State private var actionsVisible = false
-    @State private var username = ""
-    @State private var password = ""
+    @State private var loginMethod: CloudBaseLoginMethod?
 
     private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
 
@@ -93,31 +94,27 @@ private struct WelcomeView: View {
                 Spacer(minLength: 54)
 
                 VStack(spacing: 12) {
-                    TextField("Username", text: $username)
-                        .textContentType(.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(14)
-                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 12))
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                        .padding(14)
-                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 12))
-                    Button("Sign In") {
-                        let submittedPassword = password
-                        password = ""
-                        Task {
-                            _ = await store.signInWithAccount(
-                                username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-                                password: submittedPassword
-                            )
-                        }
+                    Button {
+                        store.signInWithWeChat()
+                    } label: {
+                        Label("Continue with WeChat", systemImage: "message.fill")
                     }
                     .buttonStyle(PrimaryActionButtonStyle(theme: theme))
-                    .disabled(username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
-                    Text("Sign in with an existing account. Contact support to create a test account.")
-                        .font(.footnote)
-                        .foregroundStyle(theme.secondaryText)
+                    .accessibilityHint("Requires WeChat and completed Open Platform configuration")
+
+                    HStack(spacing: 12) {
+                        Button { loginMethod = .username } label: {
+                            Label("Username", systemImage: "person.fill")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        Button { loginMethod = .phone } label: {
+                            Label("Phone Number", systemImage: "phone.fill")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(theme.accent)
+
                     #if DEBUG
                     Button("Try Demo Mode") {
                         store.signInForDemo()
@@ -133,13 +130,16 @@ private struct WelcomeView: View {
                 if store.isLoading {
                     ProgressView("Signing in securely…")
                         .padding(.top, 18)
+                    Button("Cancel") { store.signOut() }
+                        .padding(.top, 8)
                 }
-                if let message = store.networkError {
-                    Text(message)
+                if let error = store.networkError {
+                    Text(error)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(theme.accent)
+                        .multilineTextAlignment(.center)
                         .padding(.top, 12)
-                    Button("Retry Restoring Sign-In") {
+                    Button("Retry Session Restore") {
                         Task { await store.retryCloudSessionRestore() }
                     }
                     .disabled(store.isLoading)
@@ -172,6 +172,9 @@ private struct WelcomeView: View {
             .frame(minHeight: 680)
         }
         .background(theme.canvas)
+        .sheet(item: $loginMethod) { method in
+            CloudBaseLoginView(store: store, method: method)
+        }
         .task {
             if reduceMotion {
                 threadProgress = 1
@@ -320,8 +323,21 @@ private struct BirthSetupView: View {
                         theme: theme
                     )
 
-                    BirthDateFields(draft: $store.draft)
-                        .premiumCard(theme: theme)
+                    VStack(spacing: 16) {
+                        Picker("Calendar", selection: $store.draft.calendarKind) {
+                            ForEach(CalendarInputKind.allCases) { kind in
+                                Text(kind.rawValue).tag(kind)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+
+                        DatePicker("Date of Birth", selection: $store.draft.birthDate, in: ...Date.now, displayedComponents: .date)
+                        Toggle("I don't know my birth time", isOn: $store.draft.unknownBirthTime)
+                        if !store.draft.unknownBirthTime {
+                            DatePicker("Time of Birth", selection: $store.draft.birthTime, displayedComponents: .hourAndMinute)
+                        }
+                    }
+                    .premiumCard(theme: theme)
 
                     VStack(spacing: 2) {
                         NavigationLink {
@@ -363,7 +379,7 @@ private struct BirthSetupView: View {
                         theme: theme
                     )
 
-                    if (try? BirthInput.gregorianDate(store.draft)) != nil && !store.isAdult {
+                    if !store.isAdult {
                         InlineNotice(
                             icon: "exclamationmark.triangle.fill",
                             title: String(localized: "Age Requirement"),
@@ -376,12 +392,7 @@ private struct BirthSetupView: View {
                         store.completeBirthSetup()
                     }
                     .buttonStyle(PrimaryActionButtonStyle(theme: theme))
-                    .disabled(store.isProfileSaving)
-                    if store.isProfileSaving {
-                        ProgressView("Saving your profile…")
-                    }
                 }
-                .disabled(store.isProfileSaving)
                 .padding(.horizontal, AppDesign.pagePadding)
                 .padding(.bottom, 32)
             }
@@ -391,7 +402,6 @@ private struct BirthSetupView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Back") { store.onboardingStep = .profile }
-                        .disabled(store.isProfileSaving)
                 }
             }
         }
@@ -2517,7 +2527,7 @@ private struct ConversationListView: View {
                                             Text("Blocked").font(.caption2).foregroundStyle(theme.accent)
                                         }
                                     }
-                                    Text(conversation.messages.last?.text ?? String(localized: "Start a Conversation"))
+                                    Text(conversation.messages.last.map(messagePreview) ?? String(localized: "Start a Conversation"))
                                         .font(.subheadline)
                                         .foregroundStyle(theme.secondaryText)
                                         .lineLimit(1)
@@ -2542,6 +2552,12 @@ private struct ConversationListView: View {
             .navigationTitle("Messages")
         }
     }
+
+    private func messagePreview(_ message: ChatMessage) -> String {
+        if message.imageAttachment != nil { return String(localized: "Photo") }
+        if message.voiceAttachment != nil { return String(localized: "Voice Message") }
+        return message.text
+    }
 }
 
 private struct ConversationView: View {
@@ -2556,6 +2572,14 @@ private struct ConversationView: View {
     @State private var voiceTranscription = VoiceTranscriptionController()
     @State private var messageTranslation = MessageTranslationController()
     @State private var translationConfiguration: TranslationSession.Configuration?
+    @State private var photoPickerItems: [PhotosPickerItem] = []
+    @State private var photoDrafts: [ChatPhotoDraft] = []
+    @State private var isPhotoPickerPresented = false
+    @State private var isPhotoPreviewPresented = false
+    @State private var previewSourceIsCamera = false
+    @State private var isCameraPresented = false
+    @State private var cameraPermissionIssue: ChatCameraPermissionIssue?
+    @State private var requestedCallKind: CallKind?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppLanguagePreference.self) private var languagePreference
     private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
@@ -2582,7 +2606,9 @@ private struct ConversationView: View {
                                 transcription: voiceTranscription,
                                 translation: messageTranslation
                                 ) {
-                                    if message.voiceAttachment == nil {
+                                    if message.imageAttachment != nil {
+                                        store.retryImageMessage(message.id, in: conversationID)
+                                    } else if message.voiceAttachment == nil {
                                         store.retryMessage(message.id, in: conversationID)
                                     } else {
                                         store.retryVoiceMessage(message.id, in: conversationID)
@@ -2606,6 +2632,21 @@ private struct ConversationView: View {
 
                 if conversation.isMatched && !conversation.isBlocked {
                     HStack(alignment: .bottom, spacing: 10) {
+                        Menu {
+                            Button("Photo Library", systemImage: "photo.on.rectangle") {
+                                isPhotoPickerPresented = true
+                            }
+                            Button("Take Photo", systemImage: "camera") {
+                                requestCamera()
+                            }
+                        } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 30))
+                                .foregroundStyle(theme.cultural)
+                                .frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Add attachment")
+
                         Button {
                             voiceRecorder.cancelRecording()
                             isVoiceMode.toggle()
@@ -2659,19 +2700,87 @@ private struct ConversationView: View {
                     .accessibilityAddTraits(.isHeader)
             }
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Edit Remark", systemImage: "pencil") {
-                        guard let conversation else { return }
-                        remarkDraft = store.savedRemark(for: conversation.candidateID) ?? ""
-                        isRemarkEditorPresented = true
+                HStack(spacing: 10) {
+                    Button { requestedCallKind = .voice } label: {
+                        Image(systemName: "phone.fill")
                     }
-                    Button("Report Message", systemImage: "exclamationmark.bubble") { store.reportMessage() }
-                    Button("Unmatch", systemImage: "heart.slash") { store.unmatch(conversationID) }
-                    Button("Block User", systemImage: "hand.raised.fill", role: .destructive) { store.block(conversationID) }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel("Voice Call")
+                    .disabled(conversation?.isBlocked != false || conversation?.isMatched != true)
+
+                    Button { requestedCallKind = .video } label: {
+                        Image(systemName: "video.fill")
+                    }
+                    .accessibilityLabel("Video Call")
+                    .disabled(conversation?.isBlocked != false || conversation?.isMatched != true)
+
+                    Menu {
+                        Button("Edit Remark", systemImage: "pencil") {
+                            guard let conversation else { return }
+                            remarkDraft = store.savedRemark(for: conversation.candidateID) ?? ""
+                            isRemarkEditorPresented = true
+                        }
+                        Button("Report Message", systemImage: "exclamationmark.bubble") { store.reportMessage() }
+                        Button("Unmatch", systemImage: "heart.slash") { store.unmatch(conversationID) }
+                        Button("Block User", systemImage: "hand.raised.fill", role: .destructive) { store.block(conversationID) }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
                 }
             }
+        }
+        .photosPicker(
+            isPresented: $isPhotoPickerPresented,
+            selection: $photoPickerItems,
+            maxSelectionCount: 5,
+            matching: .images
+        )
+        .onChange(of: photoPickerItems) { _, items in
+            guard !items.isEmpty else { return }
+            Task { await loadPhotoDrafts(from: items) }
+        }
+        .sheet(isPresented: $isCameraPresented) {
+            ChatCameraPicker(
+                onCapture: { image in
+                    isCameraPresented = false
+                    if let draft = makePhotoDraft(from: image) {
+                        photoDrafts = [draft]
+                        previewSourceIsCamera = true
+                        isPhotoPreviewPresented = true
+                    } else {
+                        store.toastMessage = ChatMediaError.invalidImage.localizedDescription
+                    }
+                },
+                onCancel: { isCameraPresented = false }
+            )
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $isPhotoPreviewPresented, onDismiss: clearPendingPhotos) {
+            ChatPhotoPreview(
+                drafts: $photoDrafts,
+                allowsRetake: previewSourceIsCamera,
+                onRetake: {
+                    isPhotoPreviewPresented = false
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(250))
+                        requestCamera()
+                    }
+                },
+                onSend: {
+                    let data = photoDrafts.map(\.data)
+                    isPhotoPreviewPresented = false
+                    store.sendImageMessages(data, in: conversationID)
+                }
+            )
+        }
+        .sheet(item: $requestedCallKind) { kind in
+            CallUnavailableView(
+                kind: kind,
+                participantName: conversation.map(store.conversationDisplayName) ?? String(localized: "Conversation"),
+                theme: theme
+            )
+        }
+        .sheet(item: $cameraPermissionIssue) { issue in
+            ChatCameraPermissionView(issue: issue, theme: theme)
         }
         .alert("Edit Remark", isPresented: $isRemarkEditorPresented) {
             TextField("Enter a remark", text: $remarkDraft)
@@ -2770,6 +2879,194 @@ private struct ConversationView: View {
             }
         }
     }
+
+    private func requestCamera() {
+        Task {
+            let issue = await ChatCameraAuthorization.request()
+            // Let the attachment menu or system authorization sheet finish dismissing
+            // before presenting the next sheet/alert.
+            try? await Task.sleep(for: .milliseconds(250))
+            if let issue {
+                cameraPermissionIssue = issue
+            } else {
+                isCameraPresented = true
+            }
+        }
+    }
+
+    private func loadPhotoDrafts(from items: [PhotosPickerItem]) async {
+        var loaded: [ChatPhotoDraft] = []
+        for item in items {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self),
+                      let image = UIImage(data: data),
+                      let draft = makePhotoDraft(from: image) else { continue }
+                loaded.append(draft)
+            } catch {
+                store.toastMessage = String(localized: "One or more photos could not be loaded. Try again.")
+            }
+        }
+        photoPickerItems = []
+        guard !loaded.isEmpty else {
+            if !items.isEmpty { store.toastMessage = String(localized: "No photos were selected or loaded.") }
+            return
+        }
+        photoDrafts = loaded
+        previewSourceIsCamera = false
+        isPhotoPreviewPresented = true
+    }
+
+    private func makePhotoDraft(from image: UIImage) -> ChatPhotoDraft? {
+        let maximumDimension: CGFloat = 2048
+        let scale = min(1, maximumDimension / max(image.size.width, image.size.height))
+        let targetSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: targetSize)
+        let normalized = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        guard let data = normalized.jpegData(compressionQuality: 0.82) else { return nil }
+        return ChatPhotoDraft(data: data, preview: normalized)
+    }
+
+    private func clearPendingPhotos() {
+        photoPickerItems = []
+        photoDrafts = []
+    }
+}
+
+private struct ChatPhotoPreview: View {
+    @Binding var drafts: [ChatPhotoDraft]
+    let allowsRetake: Bool
+    let onRetake: () -> Void
+    let onSend: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
+                    ForEach(drafts) { draft in
+                        ZStack(alignment: .topTrailing) {
+                            Image(uiImage: draft.preview)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(height: 190)
+                                .frame(maxWidth: .infinity)
+                                .clipShape(RoundedRectangle(cornerRadius: 18))
+                            Button {
+                                drafts.removeAll { $0.id == draft.id }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.title2)
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, .black.opacity(0.65))
+                            }
+                            .padding(8)
+                            .accessibilityLabel("Remove Photo")
+                        }
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Preview Photos")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                if allowsRetake {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Retake", action: onRetake)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send", action: onSend)
+                        .disabled(drafts.isEmpty)
+                }
+            }
+        }
+    }
+}
+
+private struct CallUnavailableView: View {
+    let kind: CallKind
+    let participantName: String
+    let theme: AppDesign
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 22) {
+                Spacer()
+                Image(systemName: kind.systemImage)
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 86, height: 86)
+                    .background(theme.cultural, in: Circle())
+                Text(participantName)
+                    .font(.title2.weight(.semibold))
+                Text(kind.localizedTitle)
+                    .font(.headline)
+                    .foregroundStyle(theme.secondaryText)
+                Text("Calling is unavailable in this build because the authenticated signaling server, RTC provider, and short-lived call credentials are not configured.")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 30)
+                Spacer()
+                Button("Close") { dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.cultural)
+                    .padding(.bottom, 28)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.canvas)
+            .navigationTitle(kind.localizedTitle)
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+private struct ChatCameraPermissionView: View {
+    let issue: ChatCameraPermissionIssue
+    let theme: AppDesign
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 20) {
+                Spacer()
+                Image(systemName: "camera.fill")
+                    .font(.system(size: 38, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 78, height: 78)
+                    .background(theme.cultural, in: Circle())
+                Text(issue.title)
+                    .font(.title3.weight(.semibold))
+                Text(issue.message)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+                Spacer()
+                if issue.canOpenSettings {
+                    Button("Open Settings") {
+                        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                        UIApplication.shared.open(url)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.cultural)
+                }
+                Button("Close") { dismiss() }
+                    .padding(.bottom, 24)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.canvas)
+            .navigationTitle("Camera")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium])
+    }
 }
 
 private struct MessageBubble: View {
@@ -2782,6 +3079,7 @@ private struct MessageBubble: View {
     let transcription: VoiceTranscriptionController
     let translation: MessageTranslationController
     let retry: () -> Void
+    @State private var fullScreenImage: UIImage?
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -2821,11 +3119,53 @@ private struct MessageBubble: View {
                 ownerUserID: store.currentUserID
             )
         }
+        .fullScreenCover(isPresented: Binding(
+            get: { fullScreenImage != nil },
+            set: { if !$0 { fullScreenImage = nil } }
+        )) {
+            if let fullScreenImage {
+                NavigationStack {
+                    ZoomableChatImage(image: fullScreenImage)
+                        .background(.black)
+                        .ignoresSafeArea()
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("Done") { self.fullScreenImage = nil }
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                }
+            }
+        }
     }
 
     @ViewBuilder
     private var messageContent: some View {
-        if let attachment = message.voiceAttachment {
+        if let attachment = message.imageAttachment {
+            Button {
+                guard let url = store.imageURL(for: attachment),
+                      let image = UIImage(contentsOfFile: url.path) else {
+                    store.toastMessage = ChatMediaError.missingFile.localizedDescription
+                    return
+                }
+                fullScreenImage = image
+            } label: {
+                if let url = store.imageURL(for: attachment),
+                   let image = UIImage(contentsOfFile: url.path) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 210, height: 210)
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                } else {
+                    ContentUnavailableView("Photo Unavailable", systemImage: "photo.badge.exclamationmark")
+                        .frame(width: 210, height: 150)
+                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Photo")
+        } else if let attachment = message.voiceAttachment {
             HStack(spacing: 10) {
                 Image(systemName: playback.activeMessageID == message.id && playback.isPlaying ? "pause.fill" : "play.fill")
                 Image(systemName: "waveform")
@@ -3279,11 +3619,11 @@ private struct AccountView: View {
 
                 Section("Sign-In and Linked Accounts") {
                     LabeledContent("Signed In With", value: store.authenticationLabel)
-                    if store.isCloudAccount {
-                        Text("Your profile and birth details sync to your account. Photos are stored on this device.")
-                            .font(.caption)
-                            .foregroundStyle(theme.secondaryText)
-                    }
+                    Button(store.isWeChatLinked ? String(localized: "WeChat Linked") : String(localized: "Link WeChat Account")) { store.linkWeChat() }
+                        .disabled(store.isWeChatLinked || store.isLoading)
+                    Text("Both accounts are verified before linking. Accounts are never merged automatically based on a nickname or avatar.")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
                 }
 
                 Section("Privacy and Safety") {
@@ -3313,10 +3653,8 @@ private struct AccountView: View {
                     Button("Sign Out") {
                         store.signOut()
                     }
-                    if !store.isCloudAccount {
-                        Button("Delete Demo Account and Local Data", role: .destructive) {
-                            store.showDeleteConfirmation = true
-                        }
+                    Button("Delete Account and Associated Data", role: .destructive) {
+                        store.showDeleteConfirmation = true
                     }
                 }
             }

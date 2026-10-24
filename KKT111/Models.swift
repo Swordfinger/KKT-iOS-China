@@ -394,6 +394,7 @@ struct ChatMessage: Identifiable, Codable {
     var delivery: MessageDelivery
     let isMine: Bool
     var voiceAttachment: VoiceMessageAttachment? = nil
+    var imageAttachment: ImageMessageAttachment? = nil
 }
 
 struct Conversation: Identifiable, Codable {
