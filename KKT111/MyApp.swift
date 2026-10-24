@@ -8,6 +8,11 @@ import SwiftUI
             ContentView()
                 .environment(languagePreference)
                 .environment(\.locale, languagePreference.locale)
+                .onOpenURL { NativeWeChatAuthorizer.shared.handleURL($0) }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) {
+                    NativeWeChatAuthorizer.shared.handleUniversalLink($0)
+                }
         }
     }
 }
+

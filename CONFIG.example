@@ -1,4 +1,7 @@
-API_BASE_URL=https://api.example.invalid
+# Public CloudBase environment identifier. This file is documentation; it is not loaded at runtime.
+# Default is compiled into CloudBaseClient; override with the app Info.plist CLOUD_BASE_ENV_ID key.
+CLOUD_BASE_ENV_ID=kkt-ios-china-d5gzzdbf31b71256c
+API_BASE_URL=https://kkt-ios-china-d5gzzdbf31b71256c.api.tcloudbasegateway.com
 SUPPORT_EMAIL=[SUPPORT_EMAIL]
 PRIVACY_POLICY_URL=[PRIVACY_POLICY_URL]
 TERMS_URL=[TERMS_URL]
@@ -10,4 +13,5 @@ WECHAT_CALLBACK_SCHEME=[APP_ID_URL_SCHEME]
 WECHAT_BACKEND_EXCHANGE_URL=[SERVER_ENDPOINT]
 AI_INSIGHTS_ENABLED=false
 
-# Never commit private keys, database passwords, Apple client secrets, or signing credentials.
+# Never commit account passwords, access/refresh tokens, CloudBase API keys, service-role keys,
+# database passwords, WeChat AppSecret, Apple client secrets, or signing credentials.

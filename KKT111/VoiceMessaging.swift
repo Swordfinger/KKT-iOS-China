@@ -385,6 +385,14 @@ struct LocalVoiceMessageRepository {
         return fileManager.fileExists(atPath: url.path) ? url : nil
     }
 
+    func deleteAll(ownerUserID: String) throws {
+        guard !ownerUserID.isEmpty else { throw ProfileStorageError.unauthorized }
+        let directory = accountDirectory(ownerUserID)
+        if fileManager.fileExists(atPath: directory.path) {
+            try fileManager.removeItem(at: directory)
+        }
+    }
+
     private func accountDirectory(_ ownerUserID: String) -> URL {
         rootURL.appending(path: ownerUserID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "account", directoryHint: .isDirectory)
     }

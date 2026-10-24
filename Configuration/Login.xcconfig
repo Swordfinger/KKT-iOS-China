@@ -1,0 +1,7 @@
+// Public identifiers only. Never place WeChat AppSecret or CloudBase admin keys here.
+WECHAT_APP_ID =
+// Keep the unconfigured app installable; real WeChat callbacks use the AppID.
+WECHAT_URL_SCHEME = kkt-wechat-unconfigured
+WECHAT_UNIVERSAL_LINK =
+WECHAT_ASSOCIATED_DOMAIN =
+#include? "Login.local.xcconfig"

@@ -5,16 +5,23 @@ import UIKit
 @MainActor
 @Observable
 final class AppStore {
-    var onboardingStep: OnboardingStep = .welcome
+    var onboardingStep: OnboardingStep = .welcome {
+        didSet { persistLocalAccount() }
+    }
     var selectedTab: AppTab = .discover
     var selectedHomeSection: HomeSection = .today
     var draft = UserDraft()
     var culturalProfile = CulturalProfile.pending
-    var candidates = Candidate.demoCandidates
-    var conversations: [Conversation] = []
+    var candidates = Candidate.demoCandidates {
+        didSet { persistLocalAccount() }
+    }
+    var conversations: [Conversation] = [] {
+        didSet { persistLocalAccount() }
+    }
     var toastMessage: String?
     var isLoading = false
     var networkError: String?
+    var loginRequiresCaptcha = false
     var privacySummaryOnly = true
     #if DEBUG
     var demoMode = true
@@ -36,15 +43,40 @@ final class AppStore {
     var isProfileSaving = false
     private var remarkRevision = 0
 
-    private let profileRepository = LocalProfileRepository()
-    private let incomingLikeRepository = LocalIncomingLikeRepository()
-    private let voiceMessageRepository = LocalVoiceMessageRepository()
+    @ObservationIgnored private let cloudClient: CloudBaseClient
+    @ObservationIgnored private(set) var accountRevision = UUID()
+    @ObservationIgnored private var attemptedSessionRestore = false
+    @ObservationIgnored private let weChatAuthorizer: any WeChatAuthorizing
+    @ObservationIgnored private var authenticationTask: Task<Void, Never>?
+
+    var isCloudAccount: Bool { authenticatedProvider == .cloudBase }
+    var authenticationLabel: String {
+        switch authenticatedProvider {
+        case .cloudBase:
+            switch cloudClient.currentSession?.signInMethod ?? .username {
+            case .username: String(localized: "Username and Password")
+            case .phone: String(localized: "Phone Number")
+            case .weChat: String(localized: "WeChat")
+            }
+        case .apple: "Apple"
+        case .weChat: String(localized: "WeChat")
+        case .development: String(localized: "Demo Account")
+        case nil: String(localized: "Signed Out")
+        }
+    }
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let localAccountRepository: LocalAccountRepository
+    @ObservationIgnored private let profileRepository: LocalProfileRepository
+    @ObservationIgnored private let incomingLikeRepository: LocalIncomingLikeRepository
+    @ObservationIgnored private let voiceMessageRepository: LocalVoiceMessageRepository
+    @ObservationIgnored private var isRestoringLocalAccount = false
     private let imageMessageRepository = LocalImageMessageRepository()
     private let callService: any RealtimeCallService = UnconfiguredRealtimeCallService()
 
     var appearanceMode: AppearanceMode {
         didSet {
-            UserDefaults.standard.set(appearanceMode.rawValue, forKey: "appearanceMode")
+            defaults.set(appearanceMode.rawValue, forKey: "appearanceMode")
         }
     }
 
@@ -77,46 +109,40 @@ final class AppStore {
     private let authenticationService: any AuthenticationService
     let aiInsightService: any AIInsightService
 
-    init() {
-        authenticationService = WeChatAuthenticationService(configuration: FeatureConfiguration.weChat)
-        aiInsightService = DisabledAIInsightService()
-        appearanceMode = AppearanceMode(
-            rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? ""
-        ) ?? .day
+    init(
+        authenticationService: (any AuthenticationService)? = nil,
+        aiInsightService: (any AIInsightService)? = nil,
+        cloudClient: CloudBaseClient? = nil,
+        defaults: UserDefaults = .standard,
+        localAccountRepository: LocalAccountRepository? = nil,
+        profileRepository: LocalProfileRepository? = nil,
+        voiceMessageRepository: LocalVoiceMessageRepository? = nil,
+        weChatAuthorizer: (any WeChatAuthorizing)? = nil
+    ) {
+        self.defaults = defaults
+        self.localAccountRepository = localAccountRepository ?? LocalAccountRepository()
+        self.profileRepository = profileRepository ?? LocalProfileRepository()
+        self.voiceMessageRepository = voiceMessageRepository ?? LocalVoiceMessageRepository()
+        self.incomingLikeRepository = LocalIncomingLikeRepository(defaults: defaults)
+        self.cloudClient = cloudClient ?? CloudBaseClient()
+        self.weChatAuthorizer = weChatAuthorizer ?? NativeWeChatAuthorizer.shared
+        self.authenticationService = authenticationService ?? WeChatAuthenticationService(configuration: FeatureConfiguration.weChat)
+        self.aiInsightService = aiInsightService ?? DisabledAIInsightService()
+        appearanceMode = AppearanceMode(rawValue: defaults.string(forKey: "appearanceMode") ?? "") ?? .day
 
         restoreBlocks()
         restoreMatchingPreferences()
         invalidateStaleBaziCache()
-
         if CommandLine.arguments.contains("--reset-test-data") {
-            UserDefaults.standard.removeObject(forKey: "blockedCandidateIDs.\(currentUserID)")
+            defaults.removeObject(forKey: "blockedCandidateIDs.\(currentUserID)")
             blockedCandidateIDs = []
             candidates = Candidate.demoCandidates
         }
-
         if CommandLine.arguments.contains("--cleanup-demo-profiles") {
             cleanupDemoProfiles()
         } else if CommandLine.arguments.contains("--seed-demo-profiles") {
             seedDemoProfiles()
         }
-
-        migrateLegacyLocations()
-        restorePublicProfile()
-        configureUITestHomeIfRequested()
-        restoreIncomingLikes()
-    }
-
-    init(authenticationService: any AuthenticationService, aiInsightService: any AIInsightService) {
-        self.authenticationService = authenticationService
-        self.aiInsightService = aiInsightService
-        appearanceMode = AppearanceMode(
-            rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? ""
-        ) ?? .day
-
-        restoreBlocks()
-        restoreMatchingPreferences()
-        invalidateStaleBaziCache()
-
         migrateLegacyLocations()
         restorePublicProfile()
         configureUITestHomeIfRequested()
@@ -196,7 +222,7 @@ final class AppStore {
         discoverPage = 1
         deckDismissedCandidateIDs = []
         if let data = try? JSONEncoder().encode(normalizedPreferences) {
-            UserDefaults.standard.set(data, forKey: matchingPreferencesStorageKey)
+            defaults.set(data, forKey: matchingPreferencesStorageKey)
         }
     }
 
@@ -209,7 +235,7 @@ final class AppStore {
     }
 
     private func restoreMatchingPreferences() {
-        guard let data = UserDefaults.standard.data(forKey: matchingPreferencesStorageKey),
+        guard let data = defaults.data(forKey: matchingPreferencesStorageKey),
               let preferences = try? JSONDecoder().decode(MatchingPreferences.self, from: data) else {
             matchingPreferences = .defaultValue
             return
@@ -288,7 +314,7 @@ final class AppStore {
         } else {
             values[candidateID.uuidString] = trimmed
         }
-        UserDefaults.standard.set(values, forKey: remarkStorageKey)
+        defaults.set(values, forKey: remarkStorageKey)
         remarkRevision += 1
     }
 
@@ -297,12 +323,12 @@ final class AppStore {
     }
 
     private func remarkDictionary() -> [String: String] {
-        UserDefaults.standard.dictionary(forKey: remarkStorageKey) as? [String: String] ?? [:]
+        defaults.dictionary(forKey: remarkStorageKey) as? [String: String] ?? [:]
     }
 
     func recordProfileView(_ candidateID: UUID) {
         viewedCandidateIDs.insert(candidateID)
-        UserDefaults.standard.set(
+        defaults.set(
             viewedCandidateIDs.map(\.uuidString).sorted(),
             forKey: "viewedCandidateIDs.\(currentUserID)"
         )
@@ -353,7 +379,7 @@ final class AppStore {
     }
 
     var canCompleteProfile: Bool {
-        !draft.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (1...40).contains(draft.nickname.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)
             && draft.cityID != nil
     }
 
@@ -361,12 +387,7 @@ final class AppStore {
         draft.birthCityID != nil && TimeZone(identifier: draft.timeZoneID) != nil && isAdult
     }
 
-    var isAdult: Bool {
-        guard let cutoff = Calendar.current.date(byAdding: .year, value: -18, to: .now) else {
-            return false
-        }
-        return draft.birthDate <= cutoff
-    }
+    var isAdult: Bool { BirthInput.isAdult(draft) }
 
     var interestWeightExplanation: String {
         draft.interests.isEmpty
@@ -375,23 +396,217 @@ final class AppStore {
     }
 
     func signInForDemo(provider: AuthenticationProvider = .development) {
+        #if DEBUG
+        guard !isLoading else { return }
+        accountRevision = UUID()
+        let revision = accountRevision
         isLoading = true
         networkError = nil
         Task {
-            try? await Task.sleep(for: .milliseconds(250))
+            await cloudClient.signOut()
+            guard accountRevision == revision else { return }
+            presentDemoAccount()
             isLoading = false
-            isSignedIn = true
-            authenticatedProvider = provider
+        }
+        #else
+        toastMessage = "演示模式仅在开发构建中提供"
+        #endif
+    }
+
+    func signInWithAccount(username: String, password: String, captchaToken: String? = nil) async -> Bool {
+        await authenticateWithCloud { client in
+            try await client.signIn(username: username, password: password, captchaToken: captchaToken)
+        }
+    }
+
+    func requestPhoneCode(phoneNumber: String, captchaToken: String? = nil) async throws -> CloudBasePhoneChallenge {
+        guard !isLoading, !isSignedIn else { throw CloudBaseError.sessionChanged }
+        let revision = accountRevision
+        let challenge = try await cloudClient.requestPhoneCode(phoneNumber: phoneNumber, captchaToken: captchaToken)
+        guard accountRevision == revision else { throw CloudBaseError.sessionChanged }
+        return challenge
+    }
+
+    func signInWithPhone(challenge: CloudBasePhoneChallenge, code: String, captchaToken: String? = nil) async -> Bool {
+        await authenticateWithCloud { client in
+            try await client.signIn(phoneChallenge: challenge, code: code, captchaToken: captchaToken)
+        }
+    }
+
+    func requestLoginCaptcha() async throws -> CloudBaseCaptcha { try await cloudClient.requestCaptcha() }
+
+    func verifyLoginCaptcha(_ captcha: CloudBaseCaptcha, answer: String) async throws -> String {
+        try await cloudClient.verifyCaptcha(captcha, answer: answer)
+    }
+
+    private func authenticateWithCloud(_ operation: (CloudBaseClient) async throws -> CloudBaseSession) async -> Bool {
+        guard !isLoading else { return false }
+        accountRevision = UUID()
+        let revision = accountRevision
+        persistLocalAccount()
+        defaults.set(false, forKey: LocalAccountStorage.demoSessionActive)
+        clearAccountPresentation()
+        currentUserID = "signed-out"
+        isLoading = true
+        networkError = nil
+        loginRequiresCaptcha = false
+        defer { if accountRevision == revision { isLoading = false } }
+        do {
+            let session = try await operation(cloudClient)
+            guard accountRevision == revision else { return false }
+            try await presentCloudAccount(userID: session.userID, revision: revision)
+            return accountRevision == revision && isSignedIn
+        } catch {
+            guard accountRevision == revision else { return false }
+            if error is CancellationError { return false }
+            loginRequiresCaptcha = (error as? CloudBaseError)?.requiresCaptcha == true
+            handleCloudFailure(error, message: error.localizedDescription)
+            return false
+        }
+    }
+
+    func restoreCloudSessionIfNeeded() async {
+        guard !attemptedSessionRestore, !isSignedIn, !isLoading else { return }
+        attemptedSessionRestore = true
+        accountRevision = UUID()
+        let revision = accountRevision
+        isLoading = true
+        defer { if accountRevision == revision { isLoading = false } }
+        do {
+            if let session = try await cloudClient.restoreSession() {
+                guard accountRevision == revision else { return }
+                try await presentCloudAccount(userID: session.userID, revision: revision)
+            } else if accountRevision == revision, defaults.bool(forKey: LocalAccountStorage.demoSessionActive) {
+                #if DEBUG
+                presentDemoAccount()
+                #endif
+            }
+        } catch {
+            guard accountRevision == revision else { return }
+            handleCloudFailure(error, message: "未能恢复登录：\(error.localizedDescription)")
+        }
+    }
+
+    func retryCloudSessionRestore() async {
+        attemptedSessionRestore = false
+        await restoreCloudSessionIfNeeded()
+    }
+
+    private func presentCloudAccount(userID: String, revision: UUID) async throws {
+        clearAccountPresentation()
+        currentUserID = userID
+        demoMode = false
+        let loaded = try await CloudBaseProfileRepository(client: cloudClient).loadCurrentProfile()
+        guard accountRevision == revision, cloudClient.currentSession?.userID == userID else { return }
+        if let loaded {
+            draft = loaded.draft
+            if loaded.hasPublicProfile && loaded.hasBirthData && canCompleteProfile {
+                culturalProfile = try BaziEngine.calculate(draft: draft).profile
+                onboardingStep = .complete
+            } else {
+                onboardingStep = .profile
+            }
+        } else {
             onboardingStep = .profile
+        }
+        // CloudBase is authoritative for text; photos remain scoped to this device/account.
+        publicProfile = (try? profileRepository.load(ownerUserID: userID)) ?? .empty
+        publicProfile.introduction = draft.introduction
+        restoreBlocks()
+        restoreMatchingPreferences()
+        defaults.set(false, forKey: LocalAccountStorage.demoSessionActive)
+        restoreLocationSelections()
+        authenticatedProvider = .cloudBase
+        isSignedIn = true
+        selectedTab = .account
+    }
+
+    private func handleCloudFailure(_ error: Error, message: String) {
+        if (error as? CloudBaseError) == .sessionExpired || (isCloudAccount && cloudClient.currentSession == nil) {
+            clearAccountPresentation()
+            currentUserID = "signed-out"
+            isLoading = false
+            networkError = "登录已过期，请重新登录。"
+        } else if isSignedIn {
+            toastMessage = message
+        } else {
+            networkError = message
+        }
+    }
+
+    private func clearAccountPresentation() {
+        isSignedIn = false
+        authenticatedProvider = nil
+        demoMode = false
+        matchingPreferences = .defaultValue
+        privacySummaryOnly = true
+        showDeleteConfirmation = false
+        remarkRevision += 1
+        selectedHomeSection = .today
+        selectedTab = .discover
+        onboardingStep = .welcome
+        draft = UserDraft()
+        culturalProfile = .pending
+        publicProfile = .empty
+        pendingProfileUploads = []
+        conversations = []
+        candidates = []
+        incomingLikeRecords = []
+        blockedCandidateIDs = []
+        blockedByCandidateIDs = []
+        pendingBlockCandidateIDs = []
+        viewedCandidateIDs = []
+        deckDismissedCandidateIDs = []
+        unavailableCandidateIDs = []
+        browsingCityID = nil
+        cityBrowserPresented = false
+        locationSearch = ""
+        timeZoneSearch = ""
+        currentCityCountry = "CA"
+        currentCityRegion = "CA-BC"
+        birthCityCountry = "CA"
+        birthCityRegion = "CA-BC"
+        selectedMatchCandidateID = nil
+        isWeChatLinked = false
+        isProfileSaving = false
+        discoverPage = 1
+        discoverIsLoading = false
+        discoverError = nil
+        discoverHasMore = false
+        recommendationActionError = nil
+        simulatedRecommendationFailureIDs = []
+        incomingLikesPage = 1
+        incomingLikesIsLoading = false
+        incomingLikesError = nil
+        incomingLikesHasMore = false
+        networkError = nil
+        toastMessage = nil
+    }
+
+    func signOut() {
+        authenticationTask?.cancel()
+        weChatAuthorizer.cancel()
+        persistLocalAccount()
+        defaults.set(false, forKey: LocalAccountStorage.demoSessionActive)
+        accountRevision = UUID()
+        clearAccountPresentation()
+        currentUserID = "signed-out"
+        isLoading = true
+        let revision = accountRevision
+        Task {
+            await cloudClient.signOut()
+            if accountRevision == revision { isLoading = false }
         }
     }
 
     func signInWithWeChat() {
-        isLoading = true
-        Task {
-            let outcome = await authenticationService.signInWithWeChat()
-            isLoading = false
-            handleAuthentication(outcome)
+        guard !isLoading else { return }
+        authenticationTask = Task {
+            _ = await authenticateWithCloud { client in
+                let code = try await weChatAuthorizer.authorize()
+                try Task.checkCancellation()
+                return try await client.signIn(weChatCode: code)
+            }
         }
     }
 
@@ -415,7 +630,8 @@ final class AppStore {
     private func handleAuthentication(_ outcome: AuthenticationOutcome) {
         switch outcome {
         case .authenticated(let provider):
-            signInForDemo(provider: provider)
+            // An SDK authorization is not a CloudBase session; never turn it into a demo login.
+            toastMessage = "\(provider == .weChat ? "微信" : "第三方")登录尚未接入账号验证"
         case .cancelled:
             toastMessage = String(localized: "WeChat sign-in cancelled", defaultValue: "已取消微信登录", comment: "Sign-in cancellation")
         case .unavailable(let message), .failed(let message):
@@ -432,32 +648,48 @@ final class AppStore {
     }
 
     func completeBirthSetup() {
+        guard !isProfileSaving else { return }
+        do {
+            draft = try BirthInput.capture(draft)
+        } catch {
+            toastMessage = error.localizedDescription
+            return
+        }
         guard canCompleteBirth else {
             toastMessage = isAdult
                 ? String(localized: "Select your birth city and confirm a valid time zone.", defaultValue: "请选择出生城市并确认有效时区", comment: "Birth details validation error")
                 : String(localized: "KKT is available only to people age 18 or older.", defaultValue: "KKT 仅向年满 18 岁的用户开放", comment: "Minimum age validation error")
             return
         }
-        captureBirthWallTimeFromUI()
         do {
-            culturalProfile = try BaziEngine.calculate(draft: draft).profile
-            onboardingStep = .complete
-            selectedTab = .discover
+            let calculated = try BaziEngine.calculate(draft: draft).profile
+            if isCloudAccount {
+                let savedDraft = draft
+                let revision = accountRevision
+                let userID = currentUserID
+                isProfileSaving = true
+                Task {
+                    defer { if accountRevision == revision { isProfileSaving = false } }
+                    do {
+                        try await CloudBaseProfileRepository(client: cloudClient).save(draft: savedDraft)
+                        guard accountRevision == revision, currentUserID == userID, isCloudAccount else { return }
+                        publicProfile.introduction = savedDraft.introduction
+                        culturalProfile = calculated
+                        onboardingStep = .complete
+                        selectedTab = .account
+                    } catch {
+                        guard accountRevision == revision else { return }
+                        handleCloudFailure(error, message: "资料未完整保存，请重试：\(error.localizedDescription)")
+                    }
+                }
+            } else {
+                culturalProfile = calculated
+                onboardingStep = .complete
+                selectedTab = .discover
+            }
         } catch {
             toastMessage = error.localizedDescription
         }
-    }
-
-    private func captureBirthWallTimeFromUI() {
-        let calendar = Calendar.current
-        let date = calendar.dateComponents([.year, .month, .day], from: draft.birthDate)
-        let time = calendar.dateComponents([.hour, .minute, .second], from: draft.birthTime)
-        draft.birthYear = date.year
-        draft.birthMonth = date.month
-        draft.birthDay = date.day
-        draft.birthHour = time.hour
-        draft.birthMinute = time.minute
-        draft.birthSecond = time.second
     }
 
     func selectCurrentCity(_ city: CityOption) {
@@ -466,6 +698,17 @@ final class AppStore {
         currentCityCountry = city.countryCode
         currentCityRegion = city.regionID
         if browsingCityID == nil { browsingCityID = city.id }
+    }
+
+    private func restoreLocationSelections() {
+        if let city = LocationCatalog.city(id: draft.cityID) {
+            currentCityCountry = city.countryCode
+            currentCityRegion = city.regionID
+        }
+        if let city = LocationCatalog.city(id: draft.birthCityID) {
+            birthCityCountry = city.countryCode
+            birthCityRegion = city.regionID
+        }
     }
 
     func selectBirthCity(_ city: CityOption) {
@@ -512,6 +755,11 @@ final class AppStore {
     }
 
     func refreshIncomingLikes() async {
+        guard demoMode else {
+            incomingLikeRecords = []
+            incomingLikesHasMore = false
+            return
+        }
         incomingLikesIsLoading = true
         incomingLikesError = nil
         await Task.yield()
@@ -679,8 +927,11 @@ final class AppStore {
             isMine: true
         )
         conversations[index].messages.append(message)
+        let deliveryRevision = accountRevision
+        let deliveryOwner = currentUserID
         Task {
             try? await Task.sleep(for: .milliseconds(350))
+            guard accountRevision == deliveryRevision, currentUserID == deliveryOwner else { return }
             guard let conversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
                   let messageIndex = conversations[conversationIndex].messages.firstIndex(where: { $0.id == message.id }) else { return }
             conversations[conversationIndex].messages[messageIndex].delivery = .sent
@@ -693,8 +944,11 @@ final class AppStore {
               conversations[conversationIndex].isMatched,
               let messageIndex = conversations[conversationIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
         conversations[conversationIndex].messages[messageIndex].delivery = .sending
+        let deliveryRevision = accountRevision
+        let deliveryOwner = currentUserID
         Task {
             try? await Task.sleep(for: .milliseconds(250))
+            guard accountRevision == deliveryRevision, currentUserID == deliveryOwner else { return }
             guard let updatedConversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
                   let updatedMessageIndex = conversations[updatedConversationIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
             conversations[updatedConversationIndex].messages[updatedMessageIndex].delivery = .sent
@@ -730,8 +984,11 @@ final class AppStore {
                 voiceAttachment: attachment
             )
             conversations[index].messages.append(message)
+            let deliveryRevision = accountRevision
+            let deliveryOwner = currentUserID
             Task {
                 try? await Task.sleep(for: .milliseconds(350))
+                guard accountRevision == deliveryRevision, currentUserID == deliveryOwner else { return }
                 guard let conversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
                       let messageIndex = conversations[conversationIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
                 do {
@@ -757,8 +1014,11 @@ final class AppStore {
               }) else { return }
         conversations[conversationIndex].messages[messageIndex].delivery = .sending
         try? voiceMessageRepository.updateDelivery(.sending, messageID: messageID, ownerUserID: currentUserID)
+        let deliveryRevision = accountRevision
+        let deliveryOwner = currentUserID
         Task {
             try? await Task.sleep(for: .milliseconds(350))
+            guard accountRevision == deliveryRevision, currentUserID == deliveryOwner else { return }
             guard let updatedConversationIndex = conversations.firstIndex(where: { $0.id == conversationID }),
                   let updatedMessageIndex = conversations[updatedConversationIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
             do {
@@ -915,21 +1175,21 @@ final class AppStore {
     }
 
     private func restoreBlocks() {
-        let values = UserDefaults.standard.stringArray(forKey: "blockedCandidateIDs.\(currentUserID)") ?? []
+        let values = defaults.stringArray(forKey: "blockedCandidateIDs.\(currentUserID)") ?? []
         blockedCandidateIDs = Set(values.compactMap(UUID.init(uuidString:)))
-        let viewedValues = UserDefaults.standard.stringArray(forKey: "viewedCandidateIDs.\(currentUserID)") ?? []
+        let viewedValues = defaults.stringArray(forKey: "viewedCandidateIDs.\(currentUserID)") ?? []
         viewedCandidateIDs = Set(viewedValues.compactMap(UUID.init(uuidString:)))
     }
 
     private func persistBlocks() {
-        UserDefaults.standard.set(blockedCandidateIDs.map(\.uuidString).sorted(), forKey: "blockedCandidateIDs.\(currentUserID)")
+        defaults.set(blockedCandidateIDs.map(\.uuidString).sorted(), forKey: "blockedCandidateIDs.\(currentUserID)")
     }
 
     private func invalidateStaleBaziCache() {
         let key = "baziCalculationSchemaVersion"
-        if UserDefaults.standard.integer(forKey: key) != BaziEngine.schemaVersion {
+        if defaults.integer(forKey: key) != BaziEngine.schemaVersion {
             culturalProfile = .pending
-            UserDefaults.standard.set(BaziEngine.schemaVersion, forKey: key)
+            defaults.set(BaziEngine.schemaVersion, forKey: key)
         }
     }
 
@@ -958,7 +1218,8 @@ final class AppStore {
         }
     }
 
-    func beginProfileUpload() -> UUID {
+    func beginProfileUpload(accountRevision expectedRevision: UUID) -> UUID? {
+        guard isSignedIn, accountRevision == expectedRevision else { return nil }
         let uploadID = UUID()
         pendingProfileUploads.append(PendingProfileUpload(id: uploadID, data: Data(), progress: 0.08, errorMessage: nil))
         return uploadID
@@ -1067,6 +1328,7 @@ final class AppStore {
 
     @discardableResult
     func saveIntroduction(_ text: String) -> Bool {
+        guard !isCloudAccount else { return false }
         isProfileSaving = true
         defer { isProfileSaving = false }
         do {
@@ -1076,10 +1338,33 @@ final class AppStore {
                 existing: publicProfile
             )
             draft.introduction = publicProfile.introduction
+            persistLocalAccount()
             toastMessage = String(localized: "Introduction saved", defaultValue: "个人介绍已保存", comment: "Profile introduction save success")
             return true
         } catch {
             toastMessage = String(localized: "Couldn't save: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func saveIntroductionToAccount(_ text: String) async -> Bool {
+        guard isCloudAccount else { return saveIntroduction(text) }
+        guard !isProfileSaving else { return false }
+        let revision = accountRevision
+        let userID = currentUserID
+        isProfileSaving = true
+        defer { if accountRevision == revision { isProfileSaving = false } }
+        do {
+            try await CloudBaseProfileRepository(client: cloudClient).saveIntroduction(text)
+            guard accountRevision == revision, currentUserID == userID, isCloudAccount else { return false }
+            let savedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            publicProfile.introduction = savedText
+            draft.introduction = savedText
+            toastMessage = "个人介绍已保存"
+            return true
+        } catch {
+            guard accountRevision == revision else { return false }
+            handleCloudFailure(error, message: "保存失败：\(error.localizedDescription)")
             return false
         }
     }
@@ -1111,25 +1396,91 @@ final class AppStore {
     }
 
     func deleteAccount() {
-        try? profileRepository.deleteAll(ownerUserID: currentUserID)
-        UserDefaults.standard.removeObject(forKey: remarkStorageKey)
-        remarkRevision += 1
-        publicProfile = .empty
-        pendingProfileUploads = []
-        draft = UserDraft()
-        candidates = []
-        conversations = []
-        blockedCandidateIDs = []
-        blockedByCandidateIDs = []
-        incomingLikeRecords.removeAll { $0.recipientUserID == currentUserID }
-        incomingLikeRepository.save(incomingLikeRecords)
-        UserDefaults.standard.removeObject(forKey: "blockedCandidateIDs.\(currentUserID)")
-        isSignedIn = false
-        authenticatedProvider = nil
-        isWeChatLinked = false
-        onboardingStep = .welcome
+        guard !isCloudAccount else {
+            toastMessage = "账号注销功能尚未开放，请联系支持人员处理"
+            return
+        }
+        let owner = currentUserID
+        do {
+            try profileRepository.deleteAll(ownerUserID: owner)
+            try voiceMessageRepository.deleteAll(ownerUserID: owner)
+            try localAccountRepository.deleteAll(ownerUserID: owner)
+        } catch {
+            toastMessage = String(localized: "Some local data could not be deleted. Please try again.")
+            return
+        }
+        accountRevision = UUID()
+        LocalAccountStorage.removePreferences(ownerUserID: owner, defaults: defaults)
+        defaults.removeObject(forKey: remarkStorageKey)
+        defaults.set(false, forKey: LocalAccountStorage.demoSessionActive)
+        var likes = incomingLikeRepository.load()
+        likes.removeAll { $0.recipientUserID == owner }
+        incomingLikeRepository.save(likes)
+        clearAccountPresentation()
+        currentUserID = "signed-out"
         selectedTab = .discover
         toastMessage = String(localized: "The demo account and its related local data were deleted.", defaultValue: "演示账户及其本地关联数据已删除", comment: "Demo account deletion confirmation")
+    }
+
+    func persistLocalAccount() {
+        guard isSignedIn, demoMode, !isCloudAccount, !isRestoringLocalAccount else { return }
+        do {
+            try localAccountRepository.save(LocalAccountSnapshot(
+                schemaVersion: 1, ownerUserID: currentUserID, draft: draft,
+                completedOnboarding: onboardingStep == .complete, isBirthStep: onboardingStep == .birth,
+                conversations: conversations,
+                interestedCandidateIDs: Set(candidates.filter(\.isInterested).map(\.id)),
+                skippedCandidateIDs: Set(candidates.filter(\.isSkipped).map(\.id))
+            ))
+        } catch {
+            toastMessage = String(localized: "Your local demo data could not be saved. Please try again.")
+        }
+    }
+
+    private func presentDemoAccount() {
+        #if DEBUG
+        clearAccountPresentation()
+        isRestoringLocalAccount = true
+        defer { isRestoringLocalAccount = false }
+        currentUserID = "demo-user"
+        demoMode = true
+        candidates = Candidate.demoCandidates
+        discoverHasMore = true
+        incomingLikesHasMore = true
+        onboardingStep = .profile
+        do {
+            if let snapshot = try localAccountRepository.load(ownerUserID: currentUserID) {
+                draft = snapshot.draft
+                if snapshot.completedOnboarding {
+                    BirthInput.restoreDisplayDates(&draft)
+                    culturalProfile = try BaziEngine.calculate(draft: draft).profile
+                    onboardingStep = .complete
+                } else {
+                    onboardingStep = snapshot.isBirthStep ? .birth : .profile
+                }
+                conversations = snapshot.conversations
+                for index in candidates.indices {
+                    candidates[index].isInterested = snapshot.interestedCandidateIDs.contains(candidates[index].id)
+                    candidates[index].isSkipped = snapshot.skippedCandidateIDs.contains(candidates[index].id)
+                }
+            }
+        } catch {
+            toastMessage = String(localized: "Your saved demo data could not be restored. Please check your profile.")
+        }
+        restoreBlocks()
+        restoreMatchingPreferences()
+        restorePublicProfile()
+        restoreIncomingLikes()
+        // A previously saved conversation must not bypass a persisted block.
+        restoreLocationSelections()
+        for index in conversations.indices where blockedCandidateIDs.contains(conversations[index].candidateID) {
+            conversations[index].isBlocked = true
+            conversations[index].isMatched = false
+        }
+        authenticatedProvider = .development
+        isSignedIn = true
+        defaults.set(true, forKey: LocalAccountStorage.demoSessionActive)
+        #endif
     }
 
     func resetDemo() {

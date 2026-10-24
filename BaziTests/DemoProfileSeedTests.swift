@@ -45,8 +45,8 @@ struct DemoProfileSeedTests {
             #expect(profile.hometownCityID != nil)
             #expect(profile.heightCentimeters != nil)
             let summary = store.candidateBaziSummary(profile)
-            #expect(summary.contains("日主"))
-            #expect(!summary.contains("待完善"))
+            // Check for a calculated day stem rather than a Chinese-only label.
+            #expect(summary.contains { "甲乙丙丁戊己庚辛壬癸".contains($0) })
         }
     }
 
@@ -78,3 +78,4 @@ struct DemoProfileSeedTests {
         #expect(store.candidates.map(\.id) == [outside.id])
     }
 }
+

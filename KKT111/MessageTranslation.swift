@@ -49,6 +49,7 @@ struct MessageTranslationState: Equatable {
 
 struct PendingMessageTranslation: Equatable {
     let id: UUID
+    let ownerUserID: String
     let messageID: UUID
     let sourceText: String
     let sourceVersion: String
@@ -81,6 +82,14 @@ final class MessageTranslationController {
     }
 
     var currentRequest: PendingMessageTranslation? { pendingRequests.first }
+
+    func cancelAll() {
+        pendingRequests.removeAll()
+        transcriptRequests.removeAll()
+        activeCacheKeys.removeAll()
+        activeSources.removeAll()
+        states.removeAll()
+    }
 
     func activeTarget(
         for messageID: UUID,
@@ -162,6 +171,7 @@ final class MessageTranslationController {
         pendingRequests.append(
             PendingMessageTranslation(
                 id: UUID(),
+                ownerUserID: ownerUserID,
                 messageID: messageID,
                 sourceText: source,
                 sourceVersion: sourceVersion(source),
@@ -188,8 +198,7 @@ final class MessageTranslationController {
         translatedText: String,
         ownerUserID: String
     ) {
-        guard currentRequest?.id == request.id else { return }
-        pendingRequests.removeFirst()
+        guard currentRequest?.id == request.id, request.ownerUserID == ownerUserID else { return }
         guard activeCacheKeys[request.messageID] == cacheKey(
             messageID: request.messageID,
             sourceText: request.sourceText,
@@ -200,6 +209,7 @@ final class MessageTranslationController {
             fail(request, message: String(localized: "No translation was returned. Please try again."))
             return
         }
+        pendingRequests.removeFirst()
         let state = MessageTranslationState(
             translatedText: result,
             isVisible: true,
@@ -217,6 +227,7 @@ final class MessageTranslationController {
     }
 
     func fail(_ request: PendingMessageTranslation, message: String) {
+        guard pendingRequests.contains(where: { $0.id == request.id }) else { return }
         if currentRequest?.id == request.id {
             pendingRequests.removeFirst()
         } else {
@@ -293,7 +304,7 @@ final class MessageTranslationController {
     }
 
     private func storageKey(ownerUserID: String) -> String {
-        "messageTranslations.\(ownerUserID)"
+        LocalAccountStorage.translationKey(ownerUserID)
     }
 
     private func cachedRecord(

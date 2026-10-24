@@ -6,6 +6,7 @@ import UIKit
 
 struct ContentView: View {
     @State private var store = AppStore()
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var theme: AppDesign {
@@ -27,6 +28,7 @@ struct ContentView: View {
                     .transition(stepTransition)
             case .complete:
                 MainTabView(store: store)
+                    .id(store.currentUserID)
                     .transition(.opacity)
             }
         }
@@ -34,6 +36,10 @@ struct ContentView: View {
         .preferredColorScheme(store.appearanceMode.preferredColorScheme)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: store.onboardingStep)
         .sensoryFeedback(.success, trigger: store.conversations.count)
+        .task { await store.restoreCloudSessionIfNeeded() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { store.persistLocalAccount() }
+        }
         .alert(
             "KKT",
             isPresented: Binding(
@@ -61,6 +67,7 @@ private struct WelcomeView: View {
     @State private var threadProgress: CGFloat = 0
     @State private var contentVisible = false
     @State private var actionsVisible = false
+    @State private var loginMethod: CloudBaseLoginMethod?
 
     private var theme: AppDesign { AppDesign(mode: store.appearanceMode) }
 
@@ -95,24 +102,26 @@ private struct WelcomeView: View {
                     .buttonStyle(PrimaryActionButtonStyle(theme: theme))
                     .accessibilityHint("Requires WeChat and completed Open Platform configuration")
 
-                    SignInWithAppleButton(.continue) { request in
-                        request.requestedScopes = [.fullName, .email]
-                    } onCompletion: { result in
-                        switch result {
-                        case .success:
-                            store.signInForDemo(provider: .apple)
-                        case .failure(let error):
-                            store.toastMessage = String(localized: "Apple sign-in was not completed: \(error.localizedDescription)")
+                    HStack(spacing: 12) {
+                        Button { loginMethod = .username } label: {
+                            Label("Username", systemImage: "person.fill")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        Button { loginMethod = .phone } label: {
+                            Label("Phone Number", systemImage: "phone.fill")
+                                .frame(maxWidth: .infinity, minHeight: 44)
                         }
                     }
-                    .signInWithAppleButtonStyle(store.appearanceMode == .night ? .white : .black)
-                    .frame(height: 52)
+                    .buttonStyle(.bordered)
+                    .tint(theme.accent)
 
+                    #if DEBUG
                     Button("Try Demo Mode") {
                         store.signInForDemo()
                     }
                     .font(.subheadline.weight(.semibold))
                     .padding(.top, 4)
+                    #endif
                 }
                 .opacity(actionsVisible ? 1 : 0)
                 .offset(y: actionsVisible || reduceMotion ? 0 : 12)
@@ -121,6 +130,19 @@ private struct WelcomeView: View {
                 if store.isLoading {
                     ProgressView("Signing in securely…")
                         .padding(.top, 18)
+                    Button("Cancel") { store.signOut() }
+                        .padding(.top, 8)
+                }
+                if let error = store.networkError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(theme.accent)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 12)
+                    Button("Retry Session Restore") {
+                        Task { await store.retryCloudSessionRestore() }
+                    }
+                    .disabled(store.isLoading)
                 }
 
                 Spacer(minLength: 36)
@@ -150,6 +172,9 @@ private struct WelcomeView: View {
             .frame(minHeight: 680)
         }
         .background(theme.canvas)
+        .sheet(item: $loginMethod) { method in
+            CloudBaseLoginView(store: store, method: method)
+        }
         .task {
             if reduceMotion {
                 threadProgress = 1
@@ -2797,23 +2822,29 @@ private struct ConversationView: View {
         }
         .translationTask(translationConfiguration) { session in
             guard let request = messageTranslation.currentRequest else { return }
+            let revision = store.accountRevision
+            let owner = store.currentUserID
+            guard request.ownerUserID == owner else { return }
             do {
                 let availability = LanguageAvailability()
                 let status = await availability.status(
                     from: request.target.sourceLanguage,
                     to: request.target.localeLanguage
                 )
+                guard store.accountRevision == revision, !Task.isCancelled else { return }
                 guard status != .unsupported else {
                     messageTranslation.fail(request, message: String(localized: "This device doesn't support translation for this language pair."))
                     return
                 }
                 let response = try await session.translate(request.sourceText)
+                guard store.accountRevision == revision, !Task.isCancelled else { return }
                 messageTranslation.complete(
                     request,
                     translatedText: response.targetText,
-                    ownerUserID: store.currentUserID
+                    ownerUserID: owner
                 )
             } catch {
+                guard store.accountRevision == revision, !Task.isCancelled else { return }
                 messageTranslation.fail(request, message: String(localized: "Translation failed. Check your network connection or language download, then try again."))
             }
         }
@@ -2836,6 +2867,8 @@ private struct ConversationView: View {
         }
         .onAppear { store.markRead(conversationID) }
         .onDisappear {
+            voiceTranscription.cancelAll()
+            messageTranslation.cancelAll()
             voiceRecorder.cancelRecording()
             voicePlayback.stop()
         }
@@ -3585,7 +3618,7 @@ private struct AccountView: View {
                 }
 
                 Section("Sign-In and Linked Accounts") {
-                    LabeledContent("Signed In With", value: store.authenticatedProvider == .weChat ? String(localized: "WeChat") : String(localized: "Apple or Demo Account"))
+                    LabeledContent("Signed In With", value: store.authenticationLabel)
                     Button(store.isWeChatLinked ? String(localized: "WeChat Linked") : String(localized: "Link WeChat Account")) { store.linkWeChat() }
                         .disabled(store.isWeChatLinked || store.isLoading)
                     Text("Both accounts are verified before linking. Accounts are never merged automatically based on a nickname or avatar.")
@@ -3618,8 +3651,7 @@ private struct AccountView: View {
 
                 Section("Account") {
                     Button("Sign Out") {
-                        store.isSignedIn = false
-                        store.onboardingStep = .welcome
+                        store.signOut()
                     }
                     Button("Delete Account and Associated Data", role: .destructive) {
                         store.showDeleteConfirmation = true

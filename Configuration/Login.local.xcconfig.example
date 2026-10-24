@@ -1,0 +1,7 @@
+// Copy to Login.local.xcconfig. Replace the values with your approved mobile app.
+WECHAT_APP_ID = wx_REPLACE_WITH_APPROVED_APP_ID
+WECHAT_URL_SCHEME = $(WECHAT_APP_ID)
+// $() prevents xcconfig from treating // as the start of a comment.
+WECHAT_UNIVERSAL_LINK = https:/$()/login.example.com/wechat/
+WECHAT_ASSOCIATED_DOMAIN = applinks:login.example.com
+CODE_SIGN_ENTITLEMENTS = Configuration/WeChat.entitlements

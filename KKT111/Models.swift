@@ -222,7 +222,7 @@ enum CalendarInputKind: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-enum DatingGoal: String, CaseIterable, Identifiable {
+enum DatingGoal: String, CaseIterable, Identifiable, Codable {
     case longTerm = "长期关系"
     case marriage = "以婚姻为目标"
     case friendshipFirst = "先从朋友开始"
@@ -386,7 +386,7 @@ struct VoiceMessageAttachment: Codable, Equatable {
     let duration: TimeInterval
 }
 
-struct ChatMessage: Identifiable {
+struct ChatMessage: Identifiable, Codable {
     let id: UUID
     let senderName: String
     let text: String
@@ -397,7 +397,7 @@ struct ChatMessage: Identifiable {
     var imageAttachment: ImageMessageAttachment? = nil
 }
 
-struct Conversation: Identifiable {
+struct Conversation: Identifiable, Codable {
     let id: UUID
     let candidateID: UUID
     let name: String
@@ -408,7 +408,7 @@ struct Conversation: Identifiable {
     var isMatched: Bool
 }
 
-struct UserDraft {
+struct UserDraft: Codable {
     var nickname = ""
     var introduction = ""
 

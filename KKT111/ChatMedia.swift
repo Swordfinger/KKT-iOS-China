@@ -362,3 +362,4 @@ struct ZoomableChatImage: UIViewRepresentable {
         }
     }
 }
+
